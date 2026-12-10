@@ -111,13 +111,13 @@ private func runAllChecks() {
         let controller = NativeDockTakeoverController(backend: backend, defaults: defaults, settleDelaySeconds: 0)
         assertTrue(controller.enableTakeoverSync(), "enableTakeoverSync should succeed")
         assertTrue(controller.isTakeoverActive, "isTakeoverActive should be true after enable")
-        assertTrue(backend.values["autohide"] == "1" && backend.values["autohide-delay"] == "2.5", "takeover writes expected")
+        assertTrue(backend.values["autohide"] == "1" && backend.values["autohide-delay"] == "1000", "takeover writes expected")
 
         // Simulate restore write failure -> backup flag MUST remain true
         backend.failWrites = true
         assertTrue(!controller.restoreNativeDockSync(), "restore should fail when backend writes fail")
         assertTrue(controller.isTakeoverActive, "backup flag must stay true after failed restore")
-        assertTrue(backend.values["autohide"] == "1" && backend.values["autohide-delay"] == "2.5", "dock unchanged on failed write")
+        assertTrue(backend.values["autohide"] == "1" && backend.values["autohide-delay"] == "1000", "dock unchanged on failed write")
 
         // Recover backend writes -> retry restore succeeds with exact key absence & 0.1234 precision
         backend.failWrites = false
@@ -341,7 +341,18 @@ private func runAllChecks() {
         store.refreshNow()
         assertTrue(bgDone.wait(timeout: .now() + 2.0) == .success, "background poll should execute")
         assertTrue(ranOffMainThread.value, "badgeReader must run on background serial queue, not main thread")
-        print("PASS [4/6]: Badge failure retention, zero false bounce & background serial polling")
+
+        // Verify takeover state self-heals when native Dock autohide becomes false externally (prevents overlap)
+        store.config.takeoverNativeDock = true
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(.empty),
+            nativePinnedPaths: [],
+            runningApps: [],
+            liveNativeAutohide: false
+        )
+        assertTrue(!store.config.takeoverNativeDock, "takeoverNativeDock must auto-sync to false when native Dock is visible")
+        print("PASS [4/6]: Badge failure retention, zero false bounce, background polling & anti-overlap sync")
     }
 
     // ---------------------------------------------------------

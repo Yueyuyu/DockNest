@@ -229,7 +229,8 @@ final class NativeDockTakeoverController: @unchecked Sendable {
         }
 
         let wroteAutohide = backend.writeBool(key: "autohide", value: true)
-        let wroteDelay = backend.writeFloat(key: "autohide-delay", rawValue: "2.5")
+        // Use a large hover delay (1000s) so hovering/dragging on DockNest never wakes the native Dock after 2.5s.
+        let wroteDelay = backend.writeFloat(key: "autohide-delay", rawValue: "1000")
         guard wroteAutohide && wroteDelay else {
             return false
         }
@@ -321,6 +322,12 @@ enum NativeDockTakeoverManager {
 
     static var isTakeoverActive: Bool {
         shared.isTakeoverActive
+    }
+
+    /// Lightweight zero-subprocess check of whether macOS native Dock currently has auto-hide enabled.
+    static func isNativeDockAutohideEnabled() -> Bool {
+        CFPreferencesAppSynchronize("com.apple.dock" as CFString)
+        return (CFPreferencesCopyAppValue("autohide" as CFString, "com.apple.dock" as CFString) as? Bool) ?? false
     }
 
     static var estimatedNativeDockHeight: CGFloat {

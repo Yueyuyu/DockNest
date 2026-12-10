@@ -177,8 +177,9 @@ final class CustomDockController: NSObject {
         let panelHeight = effectiveSize + 72
 
         let originX = fullFrame.midX - panelWidth / 2.0
+        let nativeDockBottomInset = visibleFrame.minY - fullFrame.minY
         let originY: CGFloat
-        if store.config.takeoverNativeDock {
+        if store.config.takeoverNativeDock && nativeDockBottomInset < 24 {
             originY = fullFrame.minY + 6
         } else {
             let minPreviewY = fullFrame.minY + NativeDockTakeoverManager.estimatedNativeDockHeight + 12

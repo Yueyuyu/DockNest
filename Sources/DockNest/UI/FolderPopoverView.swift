@@ -41,39 +41,42 @@ struct FolderPopoverMetrics: Equatable {
         case .horizontalCapsule:
             let cols = min(appCount, 6)
             let rows = Int(ceil(Double(appCount) / Double(cols)))
+            let hasBanner = showPermissionBanner || showDemoBanner || isEditing
             if rows == 1 {
-                // Sleek single-row floating capsule: [Apps... | Actions]（不再显示文件夹标题与应用数）
-                let tileWidth: CGFloat = 70
-                let tileSpacing: CGFloat = 8
+                // Ultra-compact single-row floating capsule: [Apps... | Compact Actions]
+                let tileWidth: CGFloat = 62
+                let tileSpacing: CGFloat = 4
                 let tilesSpan = CGFloat(cols) * tileWidth + CGFloat(max(0, cols - 1)) * tileSpacing
-                let width = max(190, min(79 + tilesSpan, 620))
-                let height = 114 + bannerExtra + pointerH
+                let rawWidth = 12 + tilesSpan + 8 + 22 + 10
+                let minWidth: CGFloat = hasBanner ? 268 : 124
+                let width = max(minWidth, min(rawWidth, 444))
+                let height = 94 + bannerExtra + pointerH
                 return FolderPopoverMetrics(
                     style: style,
                     columns: cols,
                     rows: 1,
                     width: width,
                     height: height,
-                    cornerRadius: 26,
+                    cornerRadius: 24,
                     pointerHeight: pointerH,
                     requiresScroll: false
                 )
             } else {
                 // 7+ apps wrap neatly into 6-column scrollable rows
-                let width: CGFloat = 532
-                let tileRowHeight: CGFloat = 88
-                let rowSpacing: CGFloat = 10
+                let width: CGFloat = 432
+                let tileRowHeight: CGFloat = 82
+                let rowSpacing: CGFloat = 8
                 let gridHeight = CGFloat(rows) * tileRowHeight + CGFloat(max(0, rows - 1)) * rowSpacing + 8
-                let chromeHeight: CGFloat = 74 + bannerExtra + pointerH
+                let chromeHeight: CGFloat = 72 + bannerExtra + pointerH
                 let naturalHeight = chromeHeight + gridHeight
-                let maxPanelHeight: CGFloat = 480
+                let maxPanelHeight: CGFloat = 460
                 return FolderPopoverMetrics(
                     style: style,
                     columns: 6,
                     rows: rows,
                     width: width,
-                    height: min(max(naturalHeight, 210 + pointerH), maxPanelHeight),
-                    cornerRadius: 26,
+                    height: min(max(naturalHeight, 200 + pointerH), maxPanelHeight),
+                    cornerRadius: 24,
                     pointerHeight: pointerH,
                     requiresScroll: naturalHeight > maxPanelHeight
                 )
@@ -333,9 +336,9 @@ struct FolderPopoverView: View {
                 editingHintStrip(t: t, isDark: isDark, secondaryInk: secondaryInk)
             }
 
-            HStack(spacing: 12) {
-                // Horizontal app strip
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                // Compact horizontal app strip (no left folder title)
+                HStack(spacing: 4) {
                     ForEach(apps) { app in
                         AppTileView(
                             app: app,
@@ -358,7 +361,7 @@ struct FolderPopoverView: View {
                                 }
                             }
                         )
-                        .frame(width: 70)
+                        .frame(width: 62)
                         .onDrag {
                             viewState.draggingBundleID = app.bundleIdentifier
                             return NSItemProvider(object: app.bundleIdentifier as NSString)
@@ -381,16 +384,17 @@ struct FolderPopoverView: View {
                 }
 
                 // Right stacked compact utility buttons
-                VStack(spacing: 7) {
-                    reorderButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: false)
-                    studioButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: true)
+                VStack(spacing: 6) {
+                    reorderButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: false, size: 22)
+                    studioButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: true, size: 22)
                 }
                 .zIndex(50)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 12 + metrics.pointerHeight)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 8 + metrics.pointerHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
@@ -469,7 +473,7 @@ struct FolderPopoverView: View {
         .padding(.horizontal, 2)
     }
 
-    private func reorderButton(t: L10n, pillFill: Color, secondaryInk: Color, tipAbove: Bool) -> some View {
+    private func reorderButton(t: L10n, pillFill: Color, secondaryInk: Color, tipAbove: Bool, size: CGFloat = 26) -> some View {
         Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 viewState.isEditing.toggle()
@@ -477,9 +481,9 @@ struct FolderPopoverView: View {
             onLayoutMetricsChanged?()
         } label: {
             Image(systemName: viewState.isEditing ? "checkmark" : "arrow.up.arrow.down")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: size < 24 ? 9.5 : 10.5, weight: .semibold))
                 .foregroundColor(viewState.isEditing ? .accentColor : secondaryInk)
-                .frame(width: 26, height: 26)
+                .frame(width: size, height: size)
                 .background(
                     Circle().fill(viewState.isEditing ? Color.accentColor.opacity(0.22) : pillFill)
                 )
@@ -492,21 +496,21 @@ struct FolderPopoverView: View {
         .overlay(alignment: tipAbove ? .topTrailing : .bottomTrailing) {
             if viewState.hoveredTipID == "reorder" {
                 LiquidTooltipBubble(text: t.reorderAppsTooltip)
-                    .offset(y: tipAbove ? -30 : 30)
+                    .offset(y: tipAbove ? -28 : 28)
             }
         }
         .zIndex(viewState.hoveredTipID == "reorder" ? 200 : 1)
     }
 
-    private func studioButton(t: L10n, pillFill: Color, secondaryInk: Color, tipAbove: Bool) -> some View {
+    private func studioButton(t: L10n, pillFill: Color, secondaryInk: Color, tipAbove: Bool, size: CGFloat = 26) -> some View {
         Button {
             onDismiss()
             onOpenStudio()
         } label: {
             Image(systemName: "gearshape.fill")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: size < 24 ? 10 : 11, weight: .medium))
                 .foregroundColor(secondaryInk)
-                .frame(width: 26, height: 26)
+                .frame(width: size, height: size)
                 .background(Circle().fill(pillFill))
                 .contentShape(Circle())
         }
@@ -517,7 +521,7 @@ struct FolderPopoverView: View {
         .overlay(alignment: tipAbove ? .topTrailing : .bottomTrailing) {
             if viewState.hoveredTipID == "studio" {
                 LiquidTooltipBubble(text: t.menuOpenStudio)
-                    .offset(y: tipAbove ? -30 : 30)
+                    .offset(y: tipAbove ? -28 : 28)
             }
         }
         .zIndex(viewState.hoveredTipID == "studio" ? 200 : 1)
@@ -705,15 +709,15 @@ private struct AppTileView: View {
     let onRemove: () -> Void
 
     var body: some View {
-        let iconSize: CGFloat = compactCapsule ? 46 : 52
-        let corner: CGFloat = compactCapsule ? 12 : 13.5
+        let iconSize: CGFloat = compactCapsule ? 44 : 52
+        let corner: CGFloat = compactCapsule ? 11.5 : 13.5
         let basePad = compactCapsule
             ? Color.clear
             : (isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.036))
         let hoverPad = isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075)
         let unreadRing = isDark ? Color(red: 0.10, green: 0.12, blue: 0.17) : Color.white
 
-        VStack(spacing: compactCapsule ? 5 : 6) {
+        VStack(spacing: compactCapsule ? 4 : 6) {
             ZStack(alignment: .topTrailing) {
                 Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
                     .resizable()
@@ -753,21 +757,21 @@ private struct AppTileView: View {
                 }
             }
 
-            HStack(spacing: 4) {
+            HStack(spacing: compactCapsule ? 3 : 4) {
                 if app.isRunning {
                     Circle()
                         .fill(Color(red: 0.18, green: 0.80, blue: 0.44))
-                        .frame(width: 5, height: 5)
+                        .frame(width: 4.5, height: 4.5)
                 }
                 Text(app.name)
-                    .font(.system(size: compactCapsule ? 11 : 11.5, weight: .medium))
+                    .font(.system(size: compactCapsule ? 10.5 : 11.5, weight: .medium))
                     .foregroundColor(primaryInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
         }
-        .padding(.vertical, compactCapsule ? 7 : 10)
-        .padding(.horizontal, compactCapsule ? 4 : 6)
+        .padding(.vertical, compactCapsule ? 5 : 10)
+        .padding(.horizontal, compactCapsule ? 2 : 6)
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)

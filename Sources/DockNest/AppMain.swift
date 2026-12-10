@@ -18,12 +18,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         termSource.resume()
         self.sigtermSource = termSource
-        // Enforce strict single-instance: terminate any lingering older DockNest process
-        // so two custom Docks can NEVER stack on top of each other.
+        // Enforce strict single-instance: terminate any lingering older DockNest process and wait briefly
+        // for it to fully exit before initializing store/takeover state so two processes never race.
         let myPID = ProcessInfo.processInfo.processIdentifier
         let bundleID = Bundle.main.bundleIdentifier ?? "dev.docknest.app"
-        for other in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where other.processIdentifier != myPID {
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter { $0.processIdentifier != myPID }
+        for other in others {
             other.forceTerminate()
+        }
+        if !others.isEmpty {
+            let deadline = Date().addingTimeInterval(0.6)
+            while Date() < deadline && others.contains(where: { !$0.isTerminated }) {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
         }
 
         // Always stay .accessory so DockNest never adds an extra icon to the native macOS Dock.

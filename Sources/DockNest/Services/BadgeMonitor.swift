@@ -27,6 +27,7 @@ final class DockNestStore: ObservableObject {
     typealias BadgeReader = @Sendable () -> DockBadgeReadResult
     typealias PinnedPathsReader = @Sendable () -> [String]
     typealias RunningAppsProvider = @MainActor () -> [RunningAppInfo]
+    typealias NativeAutohideReader = @Sendable () -> Bool?
 
     @Published var config: DockNestAppConfig
     @Published var selectedFolderID: String?
@@ -51,6 +52,7 @@ final class DockNestStore: ObservableObject {
     private let badgeReader: BadgeReader
     private let pinnedPathsReader: PinnedPathsReader
     private let runningAppsProvider: RunningAppsProvider
+    private let nativeAutohideReader: NativeAutohideReader
     private let suggestedFoldersProvider: (L10n) -> [FolderGroupConfig]
 
     private var demoCounts: [String: Int] = [:]
@@ -75,6 +77,7 @@ final class DockNestStore: ObservableObject {
         badgeReader: @escaping BadgeReader = { DockNestStore.readDockBadges() },
         pinnedPathsReader: @escaping PinnedPathsReader = { DockPersistenceManager.orderedPinnedAppPaths() },
         runningAppsProvider: @escaping RunningAppsProvider = { DockNestStore.systemRunningApps() },
+        nativeAutohideReader: @escaping NativeAutohideReader = { NativeDockTakeoverManager.isNativeDockAutohideEnabled() },
         suggestedFoldersProvider: @escaping (L10n) -> [FolderGroupConfig] = { AppCatalog.defaultSuggestedFolders(l10n: $0) }
     ) {
         self.configFileURL = configFileURL
@@ -82,6 +85,7 @@ final class DockNestStore: ObservableObject {
         self.badgeReader = badgeReader
         self.pinnedPathsReader = pinnedPathsReader
         self.runningAppsProvider = runningAppsProvider
+        self.nativeAutohideReader = nativeAutohideReader
         self.suggestedFoldersProvider = suggestedFoldersProvider
 
         let loadResult = ConfigStorage.load(from: configFileURL)
@@ -96,7 +100,8 @@ final class DockNestStore: ObservableObject {
             saveConfig()
 
         case .loaded(var loaded, _):
-            if loaded.takeoverNativeDock && !NativeDockTakeoverManager.isTakeoverActive {
+            let liveAutohide = nativeAutohideReader()
+            if loaded.takeoverNativeDock && (!NativeDockTakeoverManager.isTakeoverActive || liveAutohide == false) {
                 loaded.takeoverNativeDock = false
             }
             self.config = loaded
@@ -187,11 +192,13 @@ final class DockNestStore: ObservableObject {
         let checkTrust = trustChecker
         let readBadges = badgeReader
         let readPinned = pinnedPathsReader
+        let readAutohide = nativeAutohideReader
 
         Self.pollQueue.async { [weak self] in
             let trusted = checkTrust()
             let badgeResult: DockBadgeReadResult = trusted ? readBadges() : .failed
             let pinnedPaths = readPinned()
+            let liveAutohide = readAutohide()
 
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
@@ -199,7 +206,8 @@ final class DockNestStore: ObservableObject {
                     trusted: trusted,
                     badgeResult: badgeResult,
                     nativePinnedPaths: pinnedPaths,
-                    runningApps: self.runningAppsProvider()
+                    runningApps: self.runningAppsProvider(),
+                    liveNativeAutohide: liveAutohide
                 )
                 self.isPollInFlight = false
                 if self.pendingRefreshRequested {
@@ -215,8 +223,15 @@ final class DockNestStore: ObservableObject {
         trusted: Bool,
         badgeResult: DockBadgeReadResult,
         nativePinnedPaths: [String],
-        runningApps: [RunningAppInfo]
+        runningApps: [RunningAppInfo],
+        liveNativeAutohide: Bool? = nil
     ) {
+        if !isTransitioningTakeover && config.takeoverNativeDock {
+            if liveNativeAutohide == false || !NativeDockTakeoverManager.isTakeoverActive {
+                config.takeoverNativeDock = false
+                saveConfig()
+            }
+        }
         if isAccessibilityGranted != trusted {
             isAccessibilityGranted = trusted
         }
