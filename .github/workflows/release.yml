@@ -51,6 +51,30 @@ jobs:
           codesign --verify --deep --strict dist/DockNest.app
           ./scripts/build_dmg.sh
 
+      - name: Prepare Release Notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          NOTES_SRC="docs/releases/${GITHUB_REF_NAME}.md"
+          OUT_FILE="dist/release-notes.md"
+          if [[ -f "${NOTES_SRC}" ]]; then
+            cp "${NOTES_SRC}" "${OUT_FILE}"
+            {
+              echo ""
+              echo "---"
+              echo ""
+              echo "### SHA-256 Checksum"
+              echo '```text'
+              (cd dist && shasum -a 256 DockNest-*.dmg)
+              echo '```'
+            } >> "${OUT_FILE}"
+            echo "has_custom_notes=true" >> "${GITHUB_OUTPUT}"
+            echo "body_path=${OUT_FILE}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_custom_notes=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -58,10 +82,20 @@ jobs:
           path: dist/DockNest-*.dmg
           if-no-files-found: error
 
-      - name: Upload Release Assets
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish Release (Multilingual Notes)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.notes.outputs.has_custom_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          name: DockNest ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.body_path }}
           files: |
             dist/DockNest-*.dmg
+
+      - name: Publish Release (Auto-Generated Notes Fallback)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.notes.outputs.has_custom_notes != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DockNest ${{ github.ref_name }}
           generate_release_notes: true
+          files: |
+            dist/DockNest-*.dmg
