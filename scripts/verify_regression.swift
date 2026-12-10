@@ -7,6 +7,7 @@ private final class MockDockBackend: DockDefaultsBackend, @unchecked Sendable {
     var values: [String: String] = [:]
     var failWrites = false
     var failReads = false
+    var allowSmooth = false
     var writeDelaySeconds: TimeInterval = 0
     var restartCount = 0
 
@@ -51,6 +52,14 @@ private final class MockDockBackend: DockDefaultsBackend, @unchecked Sendable {
         defer { lock.unlock() }
         if failWrites { return false }
         values.removeValue(forKey: key)
+        return true
+    }
+
+    func setAutohideSmoothly(_ enabled: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard allowSmooth && !failWrites else { return false }
+        values["autohide"] = enabled ? "1" : "0"
         return true
     }
 
@@ -141,7 +150,37 @@ private func runAllChecks() {
         assertTrue(!controller.isTakeoverActive, "takeover flag must be false after serialized race restore")
         assertTrue(backend.values["autohide"] == "0", "autohide must end at 0 after race, got \(backend.values["autohide"] ?? "nil")")
         assertTrue(backend.values["autohide-delay"] == "0.1234", "delay must end at 0.1234 after race, got \(backend.values["autohide-delay"] ?? "nil")")
-        print("PASS [1/6]: NativeDockTakeoverManager serialization, failure preservation & precision")
+
+        // Smooth zero-restart path test (System Events succeeds -> ZERO killall Dock, delay untouched!)
+        let smoothBackend = MockDockBackend()
+        smoothBackend.allowSmooth = true
+        smoothBackend.values["autohide-delay"] = "0.1234"
+        let smoothCtrl = NativeDockTakeoverController(backend: smoothBackend, defaults: defaults, settleDelaySeconds: 0)
+        let enableRes = smoothCtrl.enableTakeoverDetailedSync()
+        assertTrue(enableRes.succeeded && enableRes.usedSmoothTransition, "smooth path should succeed without restart")
+        assertTrue(smoothBackend.restartCount == 0, "smooth path must NOT call restartDockProcess")
+        assertTrue(smoothBackend.values["autohide"] == "1" && smoothBackend.values["autohide-delay"] == "0.1234", "smooth path keeps original delay untouched")
+        let restoreRes = smoothCtrl.restoreNativeDockDetailedSync()
+        assertTrue(restoreRes.succeeded && restoreRes.usedSmoothTransition, "smooth restore should succeed without restart")
+        assertTrue(smoothBackend.restartCount == 0, "smooth restore must NOT call restartDockProcess")
+        assertTrue(smoothBackend.values["autohide"] == nil && smoothBackend.values["autohide-delay"] == "0.1234", "smooth restore cleans key existence & preserves delay")
+
+        // Real zero-subprocess CFPreferences backend test on an isolated throwaway domain
+        let isolatedDomain = "dev.docknest.verify.cfpref.\(UUID().uuidString)"
+        let cfBackend = SystemDockDefaultsBackend(domain: isolatedDomain, allowSmoothSystemEvents: false, restartHandler: {})
+        defer {
+            _ = cfBackend.delete(key: "autohide")
+            _ = cfBackend.delete(key: "autohide-delay")
+        }
+        assertTrue(cfBackend.read(key: "autohide") == .missing, "fresh CFPreferences domain key must be .missing")
+        assertTrue(cfBackend.writeFloat(key: "autohide-delay", rawValue: "0.1234"), "CFPreferences writeFloat should succeed")
+        let cfController = NativeDockTakeoverController(backend: cfBackend, defaults: defaults, settleDelaySeconds: 0)
+        assertTrue(cfController.enableTakeoverSync(), "CFPreferences enableTakeoverSync should succeed")
+        assertTrue(cfBackend.read(key: "autohide") == .value("1"), "CFPreferences should write autohide=1")
+        assertTrue(cfController.restoreNativeDockSync(), "CFPreferences restoreNativeDockSync should succeed")
+        assertTrue(cfBackend.read(key: "autohide") == .missing, "CFPreferences restore must delete originally absent autohide key")
+        assertTrue(cfBackend.read(key: "autohide-delay") == .value("0.1234"), "CFPreferences restore must preserve exact 0.1234 delay")
+        print("PASS [1/7]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
     }
 
     // ---------------------------------------------------------
@@ -216,7 +255,7 @@ private func runAllChecks() {
         )
         assertTrue(FileManager.default.fileExists(atPath: missingURL.path), "missing config file should initialize on disk")
         assertTrue(store3.config.folders.count == 1, "missing config seeds suggested folder")
-        print("PASS [2/6]: Config resilient decoding, missing-only init & corrupted file protection")
+        print("PASS [2/7]: Config resilient decoding, missing-only init & corrupted file protection")
     }
 
     // ---------------------------------------------------------
@@ -264,7 +303,7 @@ private func runAllChecks() {
         )
         freshStore.completeOnboarding(initialFolders: [FolderGroupConfig.makeDefault(name: "我的通讯")])
         assertTrue(freshStore.config.folders.count == 1 && freshStore.config.folders[0].name == "我的通讯", "fresh untouched seed should cleanly become wizard folder")
-        print("PASS [3/6]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
+        print("PASS [3/7]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
     }
 
     // ---------------------------------------------------------
@@ -352,7 +391,7 @@ private func runAllChecks() {
             liveNativeAutohide: false
         )
         assertTrue(!store.config.takeoverNativeDock, "takeoverNativeDock must auto-sync to false when native Dock is visible")
-        print("PASS [4/6]: Badge failure retention, zero false bounce, background polling & anti-overlap sync")
+        print("PASS [4/7]: Badge failure retention, zero false bounce, background polling & anti-overlap sync")
     }
 
     // ---------------------------------------------------------
@@ -414,7 +453,7 @@ private func runAllChecks() {
             assertTrue(docHeight > clipHeight, "18-app document height (\(docHeight)) should exceed viewport (\(clipHeight)) for vertical scrolling")
         }
         window.close()
-        print("PASS [5/6]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
+        print("PASS [5/7]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
     }
 
     // ---------------------------------------------------------
@@ -456,7 +495,35 @@ private func runAllChecks() {
         let ids = Set(fixtureApps.map { $0.bundleIdentifier })
         assertTrue(ids.contains("com.verify.outer"), "must discover app inside subdirectory")
         assertTrue(!ids.contains("com.verify.inner"), "must NOT descend inside .app package to discover nested helper apps")
-        print("PASS [6/6]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
+        print("PASS [6/7]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
+    }
+
+    // ---------------------------------------------------------
+    // 7. Dock click-through: transparent dead zone above/beside visible glass capsule must pass through
+    // ---------------------------------------------------------
+    do {
+        let capsule = NSRect(x: 200, y: 12, width: 800, height: 84) // maxY = 96
+        // 1pt above visible glass border (where underlying app buttons like Cancel/Save sit) -> MUST pass through!
+        assertTrue(
+            !CustomDockController.shouldCaptureMouse(point: NSPoint(x: 600, y: 97), capsuleScreenRect: capsule, isDragging: false),
+            "point 1pt above visible Dock capsule must pass through to underlying window"
+        )
+        // Side transparent margin -> MUST pass through!
+        assertTrue(
+            !CustomDockController.shouldCaptureMouse(point: NSPoint(x: 195, y: 50), capsuleScreenRect: capsule, isDragging: false),
+            "point in side transparent margin must pass through"
+        )
+        // Inside visible glass capsule -> MUST capture!
+        assertTrue(
+            CustomDockController.shouldCaptureMouse(point: NSPoint(x: 600, y: 50), capsuleScreenRect: capsule, isDragging: false),
+            "point inside visible Dock capsule must be captured"
+        )
+        // During active drag -> MUST capture even if cursor drifts slightly above capsule!
+        assertTrue(
+            CustomDockController.shouldCaptureMouse(point: NSPoint(x: 600, y: 110), capsuleScreenRect: capsule, isDragging: true),
+            "active drag gesture must keep capturing mouse even above capsule"
+        )
+        print("PASS [7/7]: CustomDockController click-through outside visible glass capsule verified")
     }
 
     print("ALL REGRESSION CHECKS PASSED!")

@@ -68,6 +68,7 @@ struct CustomDockView: View {
     var onFolderClick: (String) -> Void
     var onOpenStudio: () -> Void
     var onQuitDockNest: () -> Void
+    var onCapsuleLocalFrameChanged: ((CGRect) -> Void)? = nil
 
     private var iconSpacing: CGFloat {
         max(0, min(CGFloat(store.config.dockIconSpacing), 16))
@@ -107,16 +108,29 @@ struct CustomDockView: View {
             .padding(.top, max(9, round(effectiveIconSize * 0.20)))
             .padding(.bottom, max(5, round(effectiveIconSize * 0.11)))
             .background(
-                DockGlassBackdropView(
-                    tint: store.config.dockSurfaceTint,
-                    alpha: store.config.dockBackgroundOpacity,
-                    cornerRadius: dockCornerRadius
-                )
-                .equatable()
+                ZStack {
+                    DockGlassBackdropView(
+                        tint: store.config.dockSurfaceTint,
+                        alpha: store.config.dockBackgroundOpacity,
+                        cornerRadius: dockCornerRadius
+                    )
+                    .equatable()
+
+                    GeometryReader { geo in
+                        let frame = geo.frame(in: .named("dockPanelRoot"))
+                        Color.clear
+                            .onAppear { onCapsuleLocalFrameChanged?(frame) }
+                            .onChange(of: frame) { newFrame in
+                                onCapsuleLocalFrameChanged?(newFrame)
+                            }
+                    }
+                    .allowsHitTesting(false)
+                }
             )
             .padding(.bottom, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .coordinateSpace(name: "dockPanelRoot")
     }
 }
 

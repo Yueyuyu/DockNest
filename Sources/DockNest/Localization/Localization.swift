@@ -194,6 +194,7 @@ struct L10n {
     var dockTakeoverModeTitle: String { pick("已接管底部程序坞（退出自动恢复原样）", "Active Dock Replacement (Auto-restores on quit)", "Dock 置換中（終了時に自動復元）", "Dock 대체 중 (종료 시 자동 복원)") }
     var enableTakeoverBtn: String { pick("接管底部（隐藏原程序坞）", "Take Over Dock", "Dock を置き換える", "하단 Dock 대체하기") }
     var restoreNativeDockBtn: String { pick("恢复系统原生程序坞", "Restore Native Dock", "純正 Dock に戻す", "기본 Dock 복원") }
+    var switchingDockBtn: String { pick("切换中...", "Switching...", "切替中...", "전환 중...") }
     var iconSizeLabel: String { pick("图标大小", "Icon Size", "アイコンサイズ", "아이콘 크기") }
     var finderName: String { pick("访达", "Finder", "Finder", "Finder") }
     var trashName: String { pick("废纸篓", "Trash", "ゴミ箱", "휴지통") }

@@ -183,6 +183,7 @@ final class DockNestStore: ObservableObject {
     }
 
     func refreshNow() {
+        guard !isTransitioningTakeover else { return }
         if isPollInFlight {
             pendingRefreshRequested = true
             return
@@ -514,21 +515,21 @@ final class DockNestStore: ObservableObject {
             return
         }
         if enabled {
-            NativeDockTakeoverManager.enableTakeoverAsync { [weak self] ok in
+            NativeDockTakeoverManager.enableTakeoverAsync { [weak self] result in
                 Task { @MainActor in
                     guard let self = self else { return }
                     self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive)
-                    if !ok {
+                    if !result.succeeded {
                         self.lastActionMessage = self.l10n.dockTakeoverFailed
                     }
                 }
             }
         } else {
-            NativeDockTakeoverManager.restoreNativeDockAsync { [weak self] ok in
+            NativeDockTakeoverManager.restoreNativeDockAsync { [weak self] result in
                 Task { @MainActor in
                     guard let self = self else { return }
                     self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive)
-                    if !ok {
+                    if !result.succeeded {
                         self.lastActionMessage = self.l10n.dockRestoreFailed
                     }
                 }

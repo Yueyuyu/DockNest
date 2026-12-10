@@ -76,6 +76,8 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>DockNest uses System Events to smoothly show and hide the macOS Dock without restarting it.</string>
     <key>NSSupportsAutomaticTermination</key>
     <false/>
 </dict>

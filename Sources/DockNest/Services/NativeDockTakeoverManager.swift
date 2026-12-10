@@ -6,104 +6,132 @@ enum DockPreferenceReadResult: Equatable, Sendable {
     case failed
 }
 
+struct TakeoverOperationResult: Equatable, Sendable {
+    let succeeded: Bool
+    /// `true` when macOS `System Events` smoothly animated Dock auto-hide with ZERO `killall Dock` restart.
+    let usedSmoothTransition: Bool
+}
+
 protocol DockDefaultsBackend: Sendable {
     func read(key: String) -> DockPreferenceReadResult
     func writeBool(key: String, value: Bool) -> Bool
     func writeFloat(key: String, rawValue: String) -> Bool
     func delete(key: String) -> Bool
+    /// Official macOS Scripting (`System Events`) smooth toggle — avoids `killall Dock` desktop stutter.
+    /// Returns `true` if applied cleanly without restarting `Dock.app`.
+    func setAutohideSmoothly(_ enabled: Bool) -> Bool
     func restartDockProcess()
 }
 
+/// Official CoreFoundation `CFPreferences` + `System Events` backend for `com.apple.dock`.
+/// Prefers smooth zero-restart `System Events` toggling so Stage Manager & desktop never stutter;
+/// automatically falls back to `CFPreferences` + `killall Dock` if Automation permission is unavailable.
 struct SystemDockDefaultsBackend: DockDefaultsBackend {
     private let domain: String
-    private let defaultsExecutablePath: String
+    private let allowSmoothSystemEvents: Bool
     private let restartHandler: @Sendable () -> Void
 
     init(
         domain: String = "com.apple.dock",
-        defaultsExecutablePath: String = "/usr/bin/defaults",
+        allowSmoothSystemEvents: Bool = true,
         restartHandler: @escaping @Sendable () -> Void = { DockPersistenceManager.restartDockProcess() }
     ) {
         self.domain = domain
-        self.defaultsExecutablePath = defaultsExecutablePath
+        self.allowSmoothSystemEvents = allowSmoothSystemEvents && (domain == "com.apple.dock")
         self.restartHandler = restartHandler
     }
 
     func read(key: String) -> DockPreferenceReadResult {
-        let res = runDefaults(["read", domain, key])
-        if res.exitCode == 0 {
-            let trimmed = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            return .value(trimmed)
-        }
-        let lowerErr = res.stderr.lowercased()
-        if lowerErr.contains("does not exist")
-            || lowerErr.contains("could not find key")
-            || lowerErr.contains("could not find domain")
-            || lowerErr.contains("not found") {
+        let cfDomain = domain as CFString
+        let cfKey = key as CFString
+        CFPreferencesAppSynchronize(cfDomain)
+        guard let raw = CFPreferencesCopyAppValue(cfKey, cfDomain) else {
             return .missing
+        }
+        if let num = raw as? NSNumber {
+            if CFGetTypeID(raw) == CFBooleanGetTypeID() {
+                return .value(num.boolValue ? "1" : "0")
+            }
+            if CFNumberGetType(num as CFNumber) == .float32Type || CFNumberGetType(num as CFNumber) == .floatType {
+                return .value(String(num.floatValue))
+            }
+            return .value(String(num.doubleValue))
+        }
+        if let str = raw as? String {
+            return .value(str.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return .failed
     }
 
     func writeBool(key: String, value: Bool) -> Bool {
-        let res = runDefaults(["write", domain, key, "-bool", value ? "true" : "false"])
-        return res.exitCode == 0
+        let cfDomain = domain as CFString
+        CFPreferencesSetAppValue(key as CFString, value ? kCFBooleanTrue : kCFBooleanFalse, cfDomain)
+        return CFPreferencesAppSynchronize(cfDomain)
     }
 
     func writeFloat(key: String, rawValue: String) -> Bool {
-        let res = runDefaults(["write", domain, key, "-float", rawValue])
-        return res.exitCode == 0
+        guard let doubleVal = Double(rawValue.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return false
+        }
+        let cfDomain = domain as CFString
+        CFPreferencesSetAppValue(key as CFString, NSNumber(value: doubleVal), cfDomain)
+        return CFPreferencesAppSynchronize(cfDomain)
     }
 
     func delete(key: String) -> Bool {
-        let res = runDefaults(["delete", domain, key])
-        if res.exitCode == 0 { return true }
-        let lowerErr = res.stderr.lowercased()
-        if lowerErr.contains("does not exist")
-            || lowerErr.contains("could not find key")
-            || lowerErr.contains("not found") {
-            return true
+        let cfDomain = domain as CFString
+        CFPreferencesSetAppValue(key as CFString, nil, cfDomain)
+        return CFPreferencesAppSynchronize(cfDomain)
+    }
+
+    func setAutohideSmoothly(_ enabled: Bool) -> Bool {
+        guard allowSmoothSystemEvents else { return false }
+
+        let targetLiteral = enabled ? "true" : "false"
+        let proc = Process()
+        let outPipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = [
+            "-e",
+            "tell application \"System Events\" to set autohide of dock preferences to \(targetLiteral)",
+            "-e",
+            "tell application \"System Events\" to get autohide of dock preferences"
+        ]
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+
+        let finished = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in
+            finished.signal()
         }
-        return false
+
+        do {
+            try proc.run()
+        } catch {
+            return false
+        }
+
+        // Allow ample time for macOS first-time Automation prompt if shown (normal runs complete in ~50ms)
+        if finished.wait(timeout: .now() + 20.0) == .timedOut {
+            proc.terminate()
+            return false
+        }
+        guard proc.terminationStatus == 0 else { return false }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let outStr = String(data: outData, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return outStr == targetLiteral
     }
 
     func restartDockProcess() {
         restartHandler()
     }
-
-    private func runDefaults(_ args: [String]) -> (exitCode: Int32, stdout: String, stderr: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: defaultsExecutablePath)
-        proc.arguments = args
-        var env = ProcessInfo.processInfo.environment
-        env["LC_ALL"] = "C"
-        proc.environment = env
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-
-        do {
-            try proc.run()
-            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            return (
-                proc.terminationStatus,
-                String(data: outData, encoding: .utf8) ?? "",
-                String(data: errData, encoding: .utf8) ?? ""
-            )
-        } catch {
-            return (-1, "", error.localizedDescription)
-        }
-    }
 }
 
 /// Serialized controller for macOS native Dock auto-hide takeover and verified restoration.
-/// All mutating operations (enable, async restore, sync restore on quit/factory reset) share
-/// one serial queue so writes can never interleave and backup state is only cleared after
-/// write + read-back verification succeeds.
+/// Prefers smooth zero-restart `System Events` animation (no `killall Dock` stutter),
+/// falling back cleanly to `CFPreferences` + `killall Dock` when needed.
 final class NativeDockTakeoverController: @unchecked Sendable {
     private enum BackupKeys {
         static let hadSavedState = "DockNest.nativeDockBackup.saved.v1"
@@ -112,6 +140,7 @@ final class NativeDockTakeoverController: @unchecked Sendable {
         static let originalDelayExists = "DockNest.nativeDockBackup.delayExists.v1"
         static let originalDelay = "DockNest.nativeDockBackup.delay.v1"
         static let originalDelayRaw = "DockNest.nativeDockBackup.delayRaw.v1"
+        static let modifiedDelay = "DockNest.nativeDockBackup.modifiedDelay.v1"
     }
 
     private let backend: any DockDefaultsBackend
@@ -123,7 +152,7 @@ final class NativeDockTakeoverController: @unchecked Sendable {
     init(
         backend: any DockDefaultsBackend = SystemDockDefaultsBackend(),
         defaults: UserDefaults = .standard,
-        settleDelaySeconds: TimeInterval = 0.72
+        settleDelaySeconds: TimeInterval = 0
     ) {
         self.backend = backend
         self.defaults = defaults
@@ -140,16 +169,28 @@ final class NativeDockTakeoverController: @unchecked Sendable {
     @discardableResult
     func enableTakeoverSync() -> Bool {
         runOnWorkerSync {
+            enableTakeoverLocked().succeeded
+        }
+    }
+
+    func enableTakeoverDetailedSync() -> TakeoverOperationResult {
+        runOnWorkerSync {
             enableTakeoverLocked()
         }
     }
 
-    func enableTakeoverAsync(completion: @escaping @Sendable (Bool) -> Void) {
+    func enableTakeoverAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {
         workerQueue.async { [self] in
-            let ok = enableTakeoverLocked()
-            let delay = ok ? settleDelaySeconds : 0
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                completion(ok)
+            let result = enableTakeoverLocked()
+            let delay = (result.succeeded && !result.usedSmoothTransition) ? settleDelaySeconds : 0
+            if delay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    completion(result)
+                }
+            } else {
+                DispatchQueue.main.async {
+                    completion(result)
+                }
             }
         }
     }
@@ -157,16 +198,28 @@ final class NativeDockTakeoverController: @unchecked Sendable {
     @discardableResult
     func restoreNativeDockSync() -> Bool {
         runOnWorkerSync {
+            restoreNativeDockLocked().succeeded
+        }
+    }
+
+    func restoreNativeDockDetailedSync() -> TakeoverOperationResult {
+        runOnWorkerSync {
             restoreNativeDockLocked()
         }
     }
 
-    func restoreNativeDockAsync(completion: @escaping @Sendable (Bool) -> Void) {
+    func restoreNativeDockAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {
         workerQueue.async { [self] in
-            let ok = restoreNativeDockLocked()
-            let delay = ok ? settleDelaySeconds : 0
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                completion(ok)
+            let result = restoreNativeDockLocked()
+            let delay = (result.succeeded && !result.usedSmoothTransition) ? settleDelaySeconds : 0
+            if delay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    completion(result)
+                }
+            } else {
+                DispatchQueue.main.async {
+                    completion(result)
+                }
             }
         }
     }
@@ -178,21 +231,36 @@ final class NativeDockTakeoverController: @unchecked Sendable {
         return workerQueue.sync(execute: block)
     }
 
-    private func enableTakeoverLocked() -> Bool {
+    private func waitUntilAutohideMatches(_ expected: Bool, maxAttempts: Int = 10, intervalUs: useconds_t = 15_000) -> Bool {
+        for attempt in 0..<maxAttempts {
+            if case .value(let readRaw) = backend.read(key: "autohide"),
+               Self.parseBool(readRaw) == expected {
+                return true
+            }
+            if attempt + 1 < maxAttempts {
+                usleep(intervalUs)
+            }
+        }
+        return false
+    }
+
+    private func enableTakeoverLocked() -> TakeoverOperationResult {
         if !defaults.bool(forKey: BackupKeys.hadSavedState) {
             let autohideRead = backend.read(key: "autohide")
             let autohideExists: Bool
             let autohideValue: Bool
             switch autohideRead {
             case .value(let raw):
-                guard let parsed = Self.parseBool(raw) else { return false }
+                guard let parsed = Self.parseBool(raw) else {
+                    return TakeoverOperationResult(succeeded: false, usedSmoothTransition: false)
+                }
                 autohideExists = true
                 autohideValue = parsed
             case .missing:
                 autohideExists = false
                 autohideValue = false
             case .failed:
-                return false
+                return TakeoverOperationResult(succeeded: false, usedSmoothTransition: false)
             }
 
             let delayRead = backend.read(key: "autohide-delay")
@@ -202,7 +270,9 @@ final class NativeDockTakeoverController: @unchecked Sendable {
             switch delayRead {
             case .value(let raw):
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let parsed = Double(trimmed) else { return false }
+                guard let parsed = Double(trimmed) else {
+                    return TakeoverOperationResult(succeeded: false, usedSmoothTransition: false)
+                }
                 delayExists = true
                 delayRaw = trimmed
                 delayDouble = parsed
@@ -211,7 +281,7 @@ final class NativeDockTakeoverController: @unchecked Sendable {
                 delayRaw = nil
                 delayDouble = nil
             case .failed:
-                return false
+                return TakeoverOperationResult(succeeded: false, usedSmoothTransition: false)
             }
 
             defaults.set(autohideExists, forKey: BackupKeys.originalAutohideExists)
@@ -224,34 +294,65 @@ final class NativeDockTakeoverController: @unchecked Sendable {
                 defaults.removeObject(forKey: BackupKeys.originalDelayRaw)
                 defaults.removeObject(forKey: BackupKeys.originalDelay)
             }
+            defaults.set(false, forKey: BackupKeys.modifiedDelay)
             defaults.set(true, forKey: BackupKeys.hadSavedState)
             defaults.synchronize()
         }
 
-        let wroteAutohide = backend.writeBool(key: "autohide", value: true)
-        // Use a large hover delay (1000s) so hovering/dragging on DockNest never wakes the native Dock after 2.5s.
-        let wroteDelay = backend.writeFloat(key: "autohide-delay", rawValue: "1000")
-        guard wroteAutohide && wroteDelay else {
-            return false
+        // Fast zero-stutter path: toggle macOS Dock auto-hide smoothly via System Events (NO killall Dock!)
+        if backend.setAutohideSmoothly(true) {
+            if waitUntilAutohideMatches(true) {
+                return TakeoverOperationResult(succeeded: true, usedSmoothTransition: true)
+            }
         }
 
+        // Fallback path (when Automation permission is unavailable or disabled): CFPreferences + restart Dock
+        let wroteAutohide = backend.writeBool(key: "autohide", value: true)
+        let wroteDelay = backend.writeFloat(key: "autohide-delay", rawValue: "1000")
+        guard wroteAutohide && wroteDelay else {
+            return TakeoverOperationResult(succeeded: false, usedSmoothTransition: false)
+        }
+        defaults.set(true, forKey: BackupKeys.modifiedDelay)
+        defaults.synchronize()
+
         backend.restartDockProcess()
-        return true
+        return TakeoverOperationResult(succeeded: true, usedSmoothTransition: false)
     }
 
-    private func restoreNativeDockLocked() -> Bool {
-        guard defaults.bool(forKey: BackupKeys.hadSavedState) else { return true }
+    private func restoreNativeDockLocked() -> TakeoverOperationResult {
+        guard defaults.bool(forKey: BackupKeys.hadSavedState) else {
+            return TakeoverOperationResult(succeeded: true, usedSmoothTransition: true)
+        }
 
-        // 1. Restore autohide (preserving whether the key originally existed)
-        let autohideRestored: Bool
         let hasRecordedAutohideExistence = defaults.object(forKey: BackupKeys.originalAutohideExists) != nil
         let origAutohideExists = hasRecordedAutohideExistence ? defaults.bool(forKey: BackupKeys.originalAutohideExists) : true
+        let origAutohide = defaults.bool(forKey: BackupKeys.originalAutohide)
+        let didModifyDelay = defaults.object(forKey: BackupKeys.modifiedDelay) == nil
+            ? true
+            : defaults.bool(forKey: BackupKeys.modifiedDelay)
 
+        // Fast zero-stutter restore when we didn't need to mutate autohide-delay
+        if !didModifyDelay && backend.setAutohideSmoothly(origAutohide) {
+            let matched = waitUntilAutohideMatches(origAutohide)
+            var autohideVerified = matched
+            if matched && !origAutohideExists && !origAutohide {
+                // Clean up key existence silently without needing killall Dock
+                _ = backend.delete(key: "autohide")
+                autohideVerified = (backend.read(key: "autohide") == .missing)
+            }
+
+            if autohideVerified {
+                clearBackupKeys()
+                return TakeoverOperationResult(succeeded: true, usedSmoothTransition: true)
+            }
+        }
+
+        // Full verified CFPreferences restore + Dock restart (used when delay was modified or System Events unavailable)
+        let autohideRestored: Bool
         if !origAutohideExists {
             let deleted = backend.delete(key: "autohide")
             autohideRestored = deleted && (backend.read(key: "autohide") == .missing)
         } else {
-            let origAutohide = defaults.bool(forKey: BackupKeys.originalAutohide)
             let wrote = backend.writeBool(key: "autohide", value: origAutohide)
             if wrote, case .value(let readRaw) = backend.read(key: "autohide"),
                let readBool = Self.parseBool(readRaw) {
@@ -261,9 +362,10 @@ final class NativeDockTakeoverController: @unchecked Sendable {
             }
         }
 
-        // 2. Restore autohide-delay with full floating-point precision
         let delayRestored: Bool
-        if defaults.bool(forKey: BackupKeys.originalDelayExists) {
+        if !didModifyDelay {
+            delayRestored = true
+        } else if defaults.bool(forKey: BackupKeys.originalDelayExists) {
             let rawDelay: String
             if let savedRaw = defaults.string(forKey: BackupKeys.originalDelayRaw),
                !savedRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -286,21 +388,24 @@ final class NativeDockTakeoverController: @unchecked Sendable {
             delayRestored = deleted && (backend.read(key: "autohide-delay") == .missing)
         }
 
-        // 3. Only clear backup state after BOTH keys are written AND verified via read-back
         guard autohideRestored && delayRestored else {
-            return false
+            return TakeoverOperationResult(succeeded: false, usedSmoothTransition: false)
         }
 
+        clearBackupKeys()
+        backend.restartDockProcess()
+        return TakeoverOperationResult(succeeded: true, usedSmoothTransition: false)
+    }
+
+    private func clearBackupKeys() {
         defaults.set(false, forKey: BackupKeys.hadSavedState)
         defaults.removeObject(forKey: BackupKeys.originalAutohideExists)
         defaults.removeObject(forKey: BackupKeys.originalAutohide)
         defaults.removeObject(forKey: BackupKeys.originalDelayExists)
         defaults.removeObject(forKey: BackupKeys.originalDelay)
         defaults.removeObject(forKey: BackupKeys.originalDelayRaw)
+        defaults.removeObject(forKey: BackupKeys.modifiedDelay)
         defaults.synchronize()
-
-        backend.restartDockProcess()
-        return true
     }
 
     private static func parseBool(_ raw: String) -> Bool? {
@@ -315,7 +420,8 @@ final class NativeDockTakeoverController: @unchecked Sendable {
     }
 }
 
-/// Safely toggles macOS native Dock auto-hide off the main thread with full backup & verified automatic restoration.
+/// Safely toggles macOS native Dock auto-hide off the main thread with smooth zero-restart animation
+/// (via official System Events) and full backup & read-back verified restoration.
 /// Never modifies or deletes the user's persistent-apps list.
 enum NativeDockTakeoverManager {
     private static let shared = NativeDockTakeoverController()
@@ -335,17 +441,15 @@ enum NativeDockTakeoverManager {
         return CGFloat(max(44.0, min(tile, 96.0))) + 24.0
     }
 
-    static func enableTakeoverAsync(completion: @escaping @Sendable (Bool) -> Void) {
+    static func enableTakeoverAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {
         shared.enableTakeoverAsync(completion: completion)
     }
 
-    static func restoreNativeDockAsync(completion: @escaping @Sendable (Bool) -> Void) {
+    static func restoreNativeDockAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {
         shared.restoreNativeDockAsync(completion: completion)
     }
 
     /// Serialized synchronous restore used on app quit and factory reset.
-    /// Waits for any in-flight takeover write on the shared serial queue and preserves backup
-    /// flags if restoration fails so a subsequent retry can succeed.
     @discardableResult
     static func restoreNativeDock() -> Bool {
         shared.restoreNativeDockSync()

@@ -594,7 +594,7 @@ struct StudioView: View {
                     Button {
                         store.setTakeoverNativeDock(!store.config.takeoverNativeDock)
                     } label: {
-                        Text(store.config.takeoverNativeDock ? t.restoreNativeDockBtn : t.enableTakeoverBtn)
+                        Text(store.isTransitioningTakeover ? t.switchingDockBtn : (store.config.takeoverNativeDock ? t.restoreNativeDockBtn : t.enableTakeoverBtn))
                             .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
@@ -604,6 +604,8 @@ struct StudioView: View {
                             .background(Capsule().fill(store.config.takeoverNativeDock ? Color.white.opacity(0.85) : Color.accentColor))
                     }
                     .buttonStyle(.liquidPlain)
+                    .disabled(store.isTransitioningTakeover)
+                    .opacity(store.isTransitioningTakeover ? 0.65 : 1.0)
                 }
 
                 Divider().opacity(0.28)
@@ -1231,7 +1233,7 @@ struct StudioView: View {
                 Button {
                     store.setTakeoverNativeDock(!active)
                 } label: {
-                    Text(active ? t.restoreNativeDockBtn : t.enableTakeoverBtn)
+                    Text(store.isTransitioningTakeover ? t.switchingDockBtn : (active ? t.restoreNativeDockBtn : t.enableTakeoverBtn))
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
@@ -1245,6 +1247,8 @@ struct StudioView: View {
                         )
                 }
                 .buttonStyle(.liquidPlain)
+                .disabled(store.isTransitioningTakeover)
+                .opacity(store.isTransitioningTakeover ? 0.65 : 1.0)
 
                 Button {
                     onQuitDockNest()
