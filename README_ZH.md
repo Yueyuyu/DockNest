@@ -10,6 +10,9 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Yueyuyu/DockNest/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Yueyuyu/DockNest?style=flat-square&color=007AFF&label=立即下载" alt="下载最新版" />
+  </a>
   <img src="https://img.shields.io/badge/macOS-13.0%2B-007AFF?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9+" />
   <img src="https://img.shields.io/badge/License-MIT-34C759?style=flat-square" alt="MIT License" />
@@ -38,7 +41,18 @@ macOS 原生程序坞不支持像 iPhone 一样把微信、QQ、企业微信、�
 
 ---
 
-## 快速编译与运行
+## 下载与安装
+
+### 方式一：直接下载安装包（Apple Silicon）
+
+1. 前往 **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 下载最新的 `.dmg` 安装包。
+2. 双击打开并将 `DockNest.app` 拖入 `/Applications`（应用程序）。
+3. 个人开源版暂未购买 Apple 付费公证证书，首次打开前请在终端执行一次即可：
+   ```bash
+   xattr -cr /Applications/DockNest.app
+   ```
+
+### 方式二：本地源码一键编译
 
 无需下载十几 GB 的 Xcode，只需 macOS 自带的 **Command Line Tools**（`xcode-select --install`）：
 

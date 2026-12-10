@@ -10,6 +10,9 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Yueyuyu/DockNest/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Yueyuyu/DockNest?style=flat-square&color=007AFF&label=Download" alt="Download Latest Release" />
+  </a>
   <img src="https://img.shields.io/badge/macOS-13.0%2B-007AFF?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9+" />
   <img src="https://img.shields.io/badge/License-MIT-34C759?style=flat-square" alt="MIT License" />
@@ -38,7 +41,18 @@ macOS does not let you merge running messaging apps (WeChat, QQ, Slack, Discord,
 
 ---
 
-## Quick Start (Build from Source)
+## Download & Quick Start
+
+### Option 1: Direct Download (Apple Silicon)
+
+1. Download the latest `.dmg` from **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)**.
+2. Drag `DockNest.app` into `/Applications`.
+3. Because indie open-source builds are not notarized with a paid Apple Developer ID yet, run once in Terminal before first launch:
+   ```bash
+   xattr -cr /Applications/DockNest.app
+   ```
+
+### Option 2: Build from Source
 
 No 15 GB Xcode download needed — macOS **Command Line Tools** (`xcode-select --install`) is all you need.
 

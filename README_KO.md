@@ -24,7 +24,11 @@
 - **세밀한 Liquid Glass 커스터마이징**：6가지 글래스 배경 톤, **5%–100% 불투명도**, **32px–68px 아이콘 크기**, **0px–16px 간격** (기본 `0px`로 macOS 기본 Dock 간격 구현), 2×2 / 심볼 커버 및 초기화 지원.
 - **4개 국어 기본 내장**：앱 내에서 **한국어 / English / 简体中文 / 日本語** 즉시 전환.
 
-## 빌드 및 실행
+## 다운로드 및 빌드
+
+- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 에서 최신 `.dmg`를 받아 `/Applications`로 옮긴 뒤 첫 실행 전 `xattr -cr /Applications/DockNest.app` 을 실행하세요.
+
+소스에서 직접 빌드하는 경우:
 
 ```bash
 git clone https://github.com/Yueyuyu/DockNest.git
