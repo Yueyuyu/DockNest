@@ -1,0 +1,461 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+private final class MockDockBackend: DockDefaultsBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    var values: [String: String] = [:]
+    var failWrites = false
+    var failReads = false
+    var writeDelaySeconds: TimeInterval = 0
+    var restartCount = 0
+
+    func read(key: String) -> DockPreferenceReadResult {
+        lock.lock()
+        defer { lock.unlock() }
+        if failReads { return .failed }
+        if let v = values[key] { return .value(v) }
+        return .missing
+    }
+
+    func writeBool(key: String, value: Bool) -> Bool {
+        let delay: TimeInterval
+        lock.lock()
+        delay = writeDelaySeconds
+        lock.unlock()
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+
+        lock.lock()
+        defer { lock.unlock() }
+        if failWrites { return false }
+        values[key] = value ? "1" : "0"
+        return true
+    }
+
+    func writeFloat(key: String, rawValue: String) -> Bool {
+        let delay: TimeInterval
+        lock.lock()
+        delay = writeDelaySeconds
+        lock.unlock()
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+
+        lock.lock()
+        defer { lock.unlock() }
+        if failWrites { return false }
+        values[key] = rawValue
+        return true
+    }
+
+    func delete(key: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if failWrites { return false }
+        values.removeValue(forKey: key)
+        return true
+    }
+
+    func restartDockProcess() {
+        lock.lock()
+        restartCount += 1
+        lock.unlock()
+    }
+}
+
+private func assertTrue(_ cond: Bool, _ msg: String) {
+    if !cond {
+        fputs("FAIL: \(msg)\n", stderr)
+        exit(1)
+    }
+}
+
+private func makeTempDir() -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DockNestVerify-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+private final class AtomicBoolBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = false
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return storage }
+        set { lock.lock(); defer { lock.unlock() }; storage = newValue }
+    }
+}
+
+private func findScrollView(in view: NSView) -> NSScrollView? {
+    if let sv = view as? NSScrollView { return sv }
+    for sub in view.subviews {
+        if let found = findScrollView(in: sub) { return found }
+    }
+    return nil
+}
+
+@MainActor
+private func runAllChecks() {
+    let tempRoot = makeTempDir()
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    // ---------------------------------------------------------
+    // 1. Native Dock restore: failure preserves flag, precision 0.1234, missing key existence, race serialization
+    // ---------------------------------------------------------
+    do {
+        let suiteName = "dev.docknest.verify.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let backend = MockDockBackend()
+        // autohide key originally absent; autohide-delay originally 0.1234
+        backend.values["autohide-delay"] = "0.1234"
+
+        let controller = NativeDockTakeoverController(backend: backend, defaults: defaults, settleDelaySeconds: 0)
+        assertTrue(controller.enableTakeoverSync(), "enableTakeoverSync should succeed")
+        assertTrue(controller.isTakeoverActive, "isTakeoverActive should be true after enable")
+        assertTrue(backend.values["autohide"] == "1" && backend.values["autohide-delay"] == "2.5", "takeover writes expected")
+
+        // Simulate restore write failure -> backup flag MUST remain true
+        backend.failWrites = true
+        assertTrue(!controller.restoreNativeDockSync(), "restore should fail when backend writes fail")
+        assertTrue(controller.isTakeoverActive, "backup flag must stay true after failed restore")
+        assertTrue(backend.values["autohide"] == "1" && backend.values["autohide-delay"] == "2.5", "dock unchanged on failed write")
+
+        // Recover backend writes -> retry restore succeeds with exact key absence & 0.1234 precision
+        backend.failWrites = false
+        assertTrue(controller.restoreNativeDockSync(), "retry restore should succeed")
+        assertTrue(!controller.isTakeoverActive, "backup flag should clear after verified restore")
+        assertTrue(backend.values["autohide"] == nil, "originally absent autohide key must be deleted, not set false")
+        assertTrue(backend.values["autohide-delay"] == "0.1234", "autohide-delay precision 0.1234 must be preserved, got \(backend.values["autohide-delay"] ?? "nil")")
+
+        // Race test: slow async enable immediately followed by sync restore
+        backend.values = ["autohide": "0", "autohide-delay": "0.1234"]
+        backend.writeDelaySeconds = 0.08
+        let enableDone = DispatchSemaphore(value: 0)
+        controller.enableTakeoverAsync { _ in
+            enableDone.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.02)
+        let restoredAfterRace = controller.restoreNativeDockSync()
+        _ = enableDone.wait(timeout: .now() + 2.0)
+
+        assertTrue(restoredAfterRace, "sync restore during slow async enable should succeed")
+        assertTrue(!controller.isTakeoverActive, "takeover flag must be false after serialized race restore")
+        assertTrue(backend.values["autohide"] == "0", "autohide must end at 0 after race, got \(backend.values["autohide"] ?? "nil")")
+        assertTrue(backend.values["autohide-delay"] == "0.1234", "delay must end at 0.1234 after race, got \(backend.values["autohide-delay"] ?? "nil")")
+        print("PASS [1/6]: NativeDockTakeoverManager serialization, failure preservation & precision")
+    }
+
+    // ---------------------------------------------------------
+    // 2. Config decoding: unknown field fallback preserves folders; truncated JSON untouched + backup recovery
+    // ---------------------------------------------------------
+    do {
+        let unknownTintURL = tempRoot.appendingPathComponent("unknown_tint.json")
+        let rawUnknown = """
+        {
+          "hasCompletedOnboarding": true,
+          "dockSurfaceTint": "nonexistent_future_tint",
+          "popoverSurfaceTint": "nonexistent_popover_tint",
+          "language": "martian",
+          "folders": [
+            { "id": "f1", "name": "工作群", "coverStyle": "grid2x2", "glassTheme": "unknown_theme", "popoverStyle": "unknown_popover_style", "symbolName": "folder.fill", "gridColumns": 3, "bounceOnNewBadge": true, "apps": [] },
+            { "id": "f2", "name": "设计组", "coverStyle": "unknown_cover", "glassTheme": "ocean", "symbolName": "folder.fill", "gridColumns": 4, "bounceOnNewBadge": false, "apps": [] }
+          ]
+        }
+        """
+        try! rawUnknown.data(using: .utf8)!.write(to: unknownTintURL)
+        let store1 = DockNestStore(
+            configFileURL: unknownTintURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [] }
+        )
+        assertTrue(store1.corruptedConfigURL == nil, "unknown enum value must NOT mark config corrupted")
+        assertTrue(store1.config.folders.count == 2, "must preserve 2/2 folders on unknown dockSurfaceTint, got \(store1.config.folders.count)")
+        assertTrue(store1.config.dockSurfaceTint == .darkSmoke, "unknown dockSurfaceTint must fall back to .darkSmoke")
+        assertTrue(store1.config.popoverSurfaceTint == .followSystem, "unknown popoverSurfaceTint must fall back to .followSystem")
+        assertTrue(store1.config.folders[0].popoverStyle == .compactGrid, "unknown popoverStyle must fall back to .compactGrid")
+        assertTrue(store1.config.folders[0].glassTheme == .frost, "unknown glassTheme must fall back to .frost")
+        assertTrue(store1.config.folders[1].coverStyle == .grid2x2, "unknown coverStyle must fall back to .grid2x2")
+        assertTrue(String(data: try! Data(contentsOf: unknownTintURL), encoding: .utf8) == rawUnknown, "existing config file must not be overwritten at startup")
+
+        // Truncated JSON test
+        let truncatedURL = tempRoot.appendingPathComponent("truncated.json")
+        let brokenText = "{ \"folders\": [ { \"id\": \"keep-me\""
+        try! brokenText.data(using: .utf8)!.write(to: truncatedURL)
+        let store2 = DockNestStore(
+            configFileURL: truncatedURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [FolderGroupConfig.makeDefault(name: "默认")] }
+        )
+        assertTrue(store2.corruptedConfigURL == truncatedURL, "truncated JSON must populate corruptedConfigURL")
+        store2.setDockIconSize(54) // Attempt mutation while locked
+        assertTrue(String(data: try! Data(contentsOf: truncatedURL), encoding: .utf8) == brokenText, "corrupted config must stay untouched on disk before explicit recovery")
+
+        let backupURL = store2.recoverFromCorruptedConfig()
+        assertTrue(backupURL != nil && FileManager.default.fileExists(atPath: backupURL!.path), "recovery must create corrupted backup copy")
+        assertTrue(String(data: try! Data(contentsOf: backupURL!), encoding: .utf8) == brokenText, "backup copy must match original corrupted bytes")
+        assertTrue(store2.corruptedConfigURL == nil, "corruptedConfigURL clears after recovery")
+        assertTrue(store2.config.folders.count == 1, "fresh default folder restored after recovery")
+
+        // Missing file test
+        let missingURL = tempRoot.appendingPathComponent("fresh_missing.json")
+        let store3 = DockNestStore(
+            configFileURL: missingURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [FolderGroupConfig.makeDefault(name: "初始分类")] }
+        )
+        assertTrue(FileManager.default.fileExists(atPath: missingURL.path), "missing config file should initialize on disk")
+        assertTrue(store3.config.folders.count == 1, "missing config seeds suggested folder")
+        print("PASS [2/6]: Config resilient decoding, missing-only init & corrupted file protection")
+    }
+
+    // ---------------------------------------------------------
+    // 3. Onboarding preserves existing user folders (never wipes 3 -> 1)
+    // ---------------------------------------------------------
+    do {
+        let onboardingURL = tempRoot.appendingPathComponent("onboarding_preserve.json")
+        var preConfig = DockNestAppConfig.empty
+        preConfig.hasCompletedOnboarding = false
+        preConfig.folders = [
+            FolderGroupConfig.makeDefault(name: "分类A"),
+            FolderGroupConfig.makeDefault(name: "分类B"),
+            FolderGroupConfig.makeDefault(name: "分类C")
+        ]
+        try! JSONEncoder().encode(preConfig).write(to: onboardingURL)
+
+        let store = DockNestStore(
+            configFileURL: onboardingURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [] }
+        )
+        assertTrue(store.config.folders.count == 3, "should load 3 pre-existing folders")
+
+        let wizardFolder = FolderGroupConfig.makeDefault(name: "向导新建")
+        store.completeOnboarding(initialFolders: [wizardFolder])
+        assertTrue(store.config.hasCompletedOnboarding, "onboarding should be marked completed")
+        let names = Set(store.config.folders.map { $0.name })
+        assertTrue(names.contains("分类A") && names.contains("分类B") && names.contains("分类C"), "all 3 existing folders must survive onboarding, got \(names)")
+        assertTrue(names.contains("向导新建"), "wizard folder should also be kept")
+
+        // Fresh launch (missing file) replaces untouched single seed folder cleanly without duplicate
+        let freshURL = tempRoot.appendingPathComponent("onboarding_fresh.json")
+        let freshStore = DockNestStore(
+            configFileURL: freshURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [FolderGroupConfig.makeDefault(name: "默认")] }
+        )
+        freshStore.completeOnboarding(initialFolders: [FolderGroupConfig.makeDefault(name: "我的通讯")])
+        assertTrue(freshStore.config.folders.count == 1 && freshStore.config.folders[0].name == "我的通讯", "fresh untouched seed should cleanly become wizard folder")
+        print("PASS [3/6]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
+    }
+
+    // ---------------------------------------------------------
+    // 4. Badge read failure preserves last valid unread count, avoids false bounce, runs off main thread
+    // ---------------------------------------------------------
+    do {
+        let badgeURL = tempRoot.appendingPathComponent("badges.json")
+        var cfg = DockNestAppConfig.empty
+        cfg.hasCompletedOnboarding = true
+        let folder = FolderGroupConfig.makeDefault(
+            name: "通讯",
+            apps: [StoredAppEntry(bundleIdentifier: "com.test.chat", name: "TestChat", appPath: "/Applications/TestChat.app")]
+        )
+        cfg.folders = [folder]
+        try! JSONEncoder().encode(cfg).write(to: badgeURL)
+
+        let ranOffMainThread = AtomicBoolBox()
+        let bgDone = DispatchSemaphore(value: 0)
+
+        let store = DockNestStore(
+            configFileURL: badgeURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: {
+                ranOffMainThread.value = !Thread.isMainThread
+                bgDone.signal()
+                return .success(DockBadgeSnapshot(byBundleID: ["com.test.chat": "7"], byTitle: [:]))
+            },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [] }
+        )
+
+        // Initial 7 unread
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(byBundleID: ["com.test.chat": "7"], byTitle: [:])),
+            nativePinnedPaths: [],
+            runningApps: []
+        )
+        assertTrue(store.dockBadgeSummary(for: folder.id) == "7", "should show 7 unread")
+        store.bouncingFolderID = nil
+
+        // Transient AX read failure -> MUST retain 7 unread
+        store.applyPollResult(trusted: true, badgeResult: .failed, nativePinnedPaths: [], runningApps: [])
+        assertTrue(store.dockBadgeSummary(for: folder.id) == "7", "transient AX failure must keep 7 unread, got \(store.dockBadgeSummary(for: folder.id) ?? "nil")")
+        assertTrue(store.isBadgeReadDegraded, "should flag degraded read state")
+
+        // Recovery with same 7 unread -> MUST NOT trigger false bounce
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(byBundleID: ["com.test.chat": "7"], byTitle: [:])),
+            nativePinnedPaths: [],
+            runningApps: []
+        )
+        assertTrue(store.dockBadgeSummary(for: folder.id) == "7", "should still show 7 unread")
+        assertTrue(store.bouncingFolderID == nil, "recovering same 7 unread must NOT trigger false bounce")
+        assertTrue(!store.isBadgeReadDegraded, "degraded flag clears on success")
+
+        // Legitimate empty read -> clears unread cleanly
+        store.applyPollResult(trusted: true, badgeResult: .success(.empty), nativePinnedPaths: [], runningApps: [])
+        assertTrue(store.dockBadgeSummary(for: folder.id) == nil, "legitimate empty read should clear unread")
+
+        // Genuine increase 0 -> 2 triggers bounce
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(byBundleID: ["com.test.chat": "2"], byTitle: [:])),
+            nativePinnedPaths: [],
+            runningApps: []
+        )
+        assertTrue(store.bouncingFolderID == folder.id, "genuine unread increase 0->2 should trigger bounce")
+
+        // Verify refreshNow() runs badgeReader off the main thread
+        store.refreshNow()
+        assertTrue(bgDone.wait(timeout: .now() + 2.0) == .success, "background poll should execute")
+        assertTrue(ranOffMainThread.value, "badgeReader must run on background serial queue, not main thread")
+        print("PASS [4/6]: Badge failure retention, zero false bounce & background serial polling")
+    }
+
+    // ---------------------------------------------------------
+    // 5. Popover layout styles (Smart Grid Option B + Horizontal Capsule Option A) & 18-app scrolling
+    // ---------------------------------------------------------
+    do {
+        _ = NSApplication.shared
+
+        // Verify adaptive metrics for Option B (Smart Grid) & Option A (Horizontal Capsule)
+        let grid4 = FolderPopoverMetrics.compute(style: .compactGrid, appCount: 4, showPermissionBanner: false, showDemoBanner: false)
+        assertTrue(grid4.columns == 2 && grid4.rows == 2, "4 apps in Smart Grid must be 2x2, got \(grid4.columns)x\(grid4.rows)")
+        let grid6 = FolderPopoverMetrics.compute(style: .compactGrid, appCount: 6, showPermissionBanner: false, showDemoBanner: false)
+        assertTrue(grid6.columns == 3 && grid6.rows == 2, "6 apps in Smart Grid must be 3x2, got \(grid6.columns)x\(grid6.rows)")
+        let cap4 = FolderPopoverMetrics.compute(style: .horizontalCapsule, appCount: 4, showPermissionBanner: false, showDemoBanner: false)
+        assertTrue(cap4.columns == 4 && cap4.rows == 1 && cap4.height < 140, "4 apps in Horizontal Capsule must be compact single-row, got \(cap4.columns)x\(cap4.rows) h=\(cap4.height)")
+
+        let scrollURL = tempRoot.appendingPathComponent("scroll18.json")
+        var apps: [StoredAppEntry] = []
+        for i in 1...18 {
+            apps.append(StoredAppEntry(bundleIdentifier: "com.test.app\(i)", name: "App \(i)", appPath: "/System/Applications/Utilities/Terminal.app"))
+        }
+        var cfg = DockNestAppConfig.empty
+        cfg.hasCompletedOnboarding = true
+        cfg.folders = [FolderGroupConfig.makeDefault(name: "大文件夹", apps: apps)]
+        try! JSONEncoder().encode(cfg).write(to: scrollURL)
+
+        let store = DockNestStore(
+            configFileURL: scrollURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            suggestedFoldersProvider: { _ in [] }
+        )
+        let grid18 = FolderPopoverMetrics.compute(style: .compactGrid, appCount: 18, showPermissionBanner: false, showDemoBanner: false)
+        let viewState = FolderViewState()
+        let view = FolderPopoverView(store: store, viewState: viewState, onDismiss: {}, onOpenStudio: {})
+        let hosting = NSHostingView(rootView: view)
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: grid18.width, height: grid18.height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hosting
+        hosting.frame = NSRect(x: 0, y: 0, width: grid18.width, height: grid18.height)
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        hosting.layoutSubtreeIfNeeded()
+
+        let scrollView = findScrollView(in: hosting)
+        assertTrue(scrollView != nil, "18-app folder popover must contain an NSScrollView")
+        if let sv = scrollView {
+            let docHeight = sv.documentView?.frame.height ?? 0
+            let clipHeight = sv.contentView.bounds.height
+            assertTrue(sv.frame.height <= 500 && sv.frame.height > 200, "scrollView viewport should fit inside 500pt panel, got \(sv.frame.height)")
+            assertTrue(docHeight > clipHeight, "18-app document height (\(docHeight)) should exceed viewport (\(clipHeight)) for vertical scrolling")
+        }
+        window.close()
+        print("PASS [5/6]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
+    }
+
+    // ---------------------------------------------------------
+    // 6. Subdirectory app discovery (Terminal.app) & stopping at .app boundary
+    // ---------------------------------------------------------
+    do {
+        let sysApps = AppCatalog.scanInstalledApps(searchRoots: [URL(fileURLWithPath: "/System/Applications", isDirectory: true)])
+        assertTrue(
+            sysApps.contains(where: { $0.bundleIdentifier == "com.apple.Terminal" }),
+            "scanInstalledApps must find /System/Applications/Utilities/Terminal.app"
+        )
+
+        // Synthetic fixture: SubDir/Outer.app containing Contents/Helpers/InnerHelper.app
+        let fixtureRoot = tempRoot.appendingPathComponent("AppsFixture", isDirectory: true)
+        let outerApp = fixtureRoot.appendingPathComponent("Utilities/Outer.app", isDirectory: true)
+        let innerApp = outerApp.appendingPathComponent("Contents/Helpers/InnerHelper.app", isDirectory: true)
+        try! FileManager.default.createDirectory(at: innerApp.appendingPathComponent("Contents", isDirectory: true), withIntermediateDirectories: true)
+
+        let outerPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.verify.outer</string>
+            <key>CFBundleName</key><string>Outer</string>
+        </dict></plist>
+        """
+        let innerPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>com.verify.inner</string>
+            <key>CFBundleName</key><string>InnerHelper</string>
+        </dict></plist>
+        """
+        try! outerPlist.data(using: .utf8)!.write(to: outerApp.appendingPathComponent("Contents/Info.plist"))
+        try! innerPlist.data(using: .utf8)!.write(to: innerApp.appendingPathComponent("Contents/Info.plist"))
+
+        let fixtureApps = AppCatalog.scanInstalledApps(searchRoots: [fixtureRoot])
+        let ids = Set(fixtureApps.map { $0.bundleIdentifier })
+        assertTrue(ids.contains("com.verify.outer"), "must discover app inside subdirectory")
+        assertTrue(!ids.contains("com.verify.inner"), "must NOT descend inside .app package to discover nested helper apps")
+        print("PASS [6/6]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
+    }
+
+    print("ALL REGRESSION CHECKS PASSED!")
+}
+
+@main
+enum RegressionVerifyRunner {
+    static func main() {
+        MainActor.assumeIsolated {
+            runAllChecks()
+        }
+    }
+}
