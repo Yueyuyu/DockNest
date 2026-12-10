@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/showcase-hero.png" width="100%" alt="DockNest ヒーロープレビュー" />
+  <img src="./docs/ja/showcase-hero.jpg" width="100%" alt="DockNest ヒーロープレビュー" />
 </p>
 
 ---
@@ -26,13 +26,13 @@
 フォルダごとに **スマート格子**（1〜4 件は `2×2`、5〜9 件は `3×3`、10 件以上はスクロール可能な `4×N`）と **横カプセル**（1〜6 件を 1 行コンパクト表示）を切替可能。ポップオーバーの色調・不透明度（15%〜100%）は Dock バーから独立しているため、白いウィンドウ上でも文字が透けずくっきり読めます。
 
 <p align="center">
-  <img src="./docs/showcase-popovers.png" width="100%" alt="DockNest ポップオーバースタイル比較" />
+  <img src="./docs/ja/showcase-popovers.jpg" width="100%" alt="DockNest ポップオーバースタイル比較" />
 </p>
 
 ### Liquid Glass Studio と独立外観カスタマイズ
 
 <p align="center">
-  <img src="./docs/showcase-studio.png" width="100%" alt="DockNest Studio 外観カスタマイズ画面" />
+  <img src="./docs/ja/showcase-studio.jpg" width="100%" alt="DockNest Studio 外観カスタマイズ画面" />
 </p>
 
 ---

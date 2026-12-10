@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/showcase-hero.png" width="100%" alt="DockNest 主界面效果展示 — 将运行中的通讯软件真正收进带实时红点的液态玻璃文件夹" />
+  <img src="./docs/zh/showcase-hero.jpg" width="100%" alt="DockNest 主界面效果展示 — 将运行中的通讯软件真正收进带实时红点的液态玻璃文件夹" />
 </p>
 
 ---
@@ -50,7 +50,7 @@ macOS 原生程序坞不支持像 iPhone 一样把微信、QQ、企业微信、�
 每个文件夹可单独切换 **自适应宫格**（1～4 个自动 `2×2` 对称满格、5～9 个 `3×3`、10+ 个 `4×N` 独立滚动）或 **极简横向胶囊**（1～6 个单行紧贴程序坞、零冗余标题、最短鼠标移动距离）；弹窗背景色与透明度与底部程序坞完全解耦，盖在白底黑字窗口上依然清晰不透底。
 
 <p align="center">
-  <img src="./docs/showcase-popovers.png" width="100%" alt="DockNest 双弹窗样式与独立玻璃色调对比" />
+  <img src="./docs/zh/showcase-popovers.jpg" width="100%" alt="DockNest 双弹窗样式与独立玻璃色调对比" />
 </p>
 
 ### Liquid Glass 工作台与独立外观设置
@@ -58,7 +58,7 @@ macOS 原生程序坞不支持像 iPhone 一样把微信、QQ、企业微信、�
 在一个通透工作台里完成全部配置：自定义 2×2 实时封面或极简图标、6 种封面玻璃主题、实时预览与模拟红点测试，以及独立调节**底部程序坞外观**（`5%～100%` 透明度、`32px～68px` 图标、`0px～16px` 间距）和**文件夹弹窗外观**（`15%～100%` 透明度 + 6 种独立色调），内置 **中 / 英 / 日 / 韩** 四语一键切换。
 
 <p align="center">
-  <img src="./docs/showcase-studio.png" width="100%" alt="DockNest 液态玻璃工作台与独立外观设置界面" />
+  <img src="./docs/zh/showcase-studio.jpg" width="100%" alt="DockNest 液态玻璃工作台与独立外观设置界面" />
 </p>
 
 ---

@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/showcase-hero.png" width="100%" alt="DockNest 메인 화면 미리보기" />
+  <img src="./docs/ko/showcase-hero.jpg" width="100%" alt="DockNest 메인 화면 미리보기" />
 </p>
 
 ---
@@ -26,13 +26,13 @@
 폴더마다 **스마트 그리드**(`1–4`개 `2×2`, `5–9`개 `3×3`, `10`개 이상 스크롤 `4×N`)와 **가로 캡슐**(`1–6`개 단일 행 초컴팩트 배치)을 선택할 수 있으며, 팝오버 색상과 불투명도(`15%–100%`)를 Dock 바와 독립적으로 설정해 밝은 창 위에서도 또렷하게 보입니다.
 
 <p align="center">
-  <img src="./docs/showcase-popovers.png" width="100%" alt="DockNest 팝오버 스타일 비교" />
+  <img src="./docs/ko/showcase-popovers.jpg" width="100%" alt="DockNest 팝오버 스타일 비교" />
 </p>
 
 ### Liquid Glass Studio 및 독립 외관 설정
 
 <p align="center">
-  <img src="./docs/showcase-studio.png" width="100%" alt="DockNest Studio 외관 설정 화면" />
+  <img src="./docs/ko/showcase-studio.jpg" width="100%" alt="DockNest Studio 외관 설정 화면" />
 </p>
 
 ---

@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/showcase-hero.png" width="100%" alt="DockNest Hero Showcase — Collapse Running Messengers into Badge-Aware Liquid Glass Folders" />
+  <img src="./docs/en/showcase-hero.jpg" width="100%" alt="DockNest Hero Showcase — Collapse Running Messengers into Badge-Aware Liquid Glass Folders" />
 </p>
 
 ---
@@ -50,7 +50,7 @@ macOS does not let you merge running messaging apps (WeChat, QQ, Lark/Feishu, Sl
 Choose per folder between **Smart Adaptive Grid** (`1–4` → `2×2`, `5–9` → `3×3`, `10+` → scrollable `4×N`) and **Ultra-Compact Horizontal Capsule** (`1–6` single row right above the Dock). Popover background color & opacity are completely decoupled from your Dock bar so white windows never bleed through.
 
 <p align="center">
-  <img src="./docs/showcase-popovers.png" width="100%" alt="DockNest Popover Styles — Smart Adaptive Grid and Ultra-Compact Horizontal Capsule" />
+  <img src="./docs/en/showcase-popovers.jpg" width="100%" alt="DockNest Popover Styles — Smart Adaptive Grid and Ultra-Compact Horizontal Capsule" />
 </p>
 
 ### Liquid Glass Studio & Independent Appearance Controls
@@ -58,7 +58,7 @@ Choose per folder between **Smart Adaptive Grid** (`1–4` → `2×2`, `5–9` �
 Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch popover styles, fine-tune Dock tint/opacity/size/spacing (`0px` native default to `16px`), and independently style your folder popovers — all in **English, 简体中文, 日本語, and 한국어**.
 
 <p align="center">
-  <img src="./docs/showcase-studio.png" width="100%" alt="DockNest Liquid Glass Studio — Folder Management and Independent Dock & Popover Controls" />
+  <img src="./docs/en/showcase-studio.jpg" width="100%" alt="DockNest Liquid Glass Studio — Folder Management and Independent Dock & Popover Controls" />
 </p>
 
 ---
