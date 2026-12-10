@@ -16,11 +16,13 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     private let store: DockNestStore
     private let viewState = FolderViewState()
     private var openedFolderID: String?
+    private var lastAnchorX: CGFloat = 720
+    private var lastDockTopY: CGFloat = 100
 
     init(store: DockNestStore, onOpenStudio: @escaping () -> Void) {
         self.store = store
 
-        let initialRect = NSRect(x: 0, y: 0, width: 356, height: 320)
+        let initialRect = NSRect(x: 0, y: 0, width: 252, height: 274)
         self.panel = FolderFloatingPanel(
             contentRect: initialRect,
             styleMask: [.borderless, .fullSizeContentView],
@@ -45,7 +47,10 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
             onDismiss: { [weak self] in
                 self?.hide()
             },
-            onOpenStudio: onOpenStudio
+            onOpenStudio: onOpenStudio,
+            onLayoutMetricsChanged: { [weak self] in
+                self?.repositionIfVisible()
+            }
         )
 
         let hosting = NSHostingController(rootView: rootView)
@@ -62,36 +67,55 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
         }
         store.selectedFolderID = folderID
         openedFolderID = folderID
+        viewState.isEditing = false
+        viewState.hoveredTipID = nil
         show(anchorX: anchorX, dockTopY: dockTopY)
     }
 
     func show(anchorX: CGFloat, dockTopY: CGFloat) {
+        lastAnchorX = anchorX
+        lastDockTopY = dockTopY
         store.refreshNow()
-
-        let screen = NSScreen.screens.first { anchorX >= $0.frame.minX && anchorX <= $0.frame.maxX } ?? NSScreen.main
-        let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-
-        let folder = store.activeFolder
-        let cols = max(3, min(folder?.gridColumns ?? 3, 4))
-        let appCount = max(1, store.activeTrackedApps.count)
-        let rows = Int(ceil(Double(appCount) / Double(cols)))
-        let width: CGFloat = cols == 4 ? 436 : 356
-        let extraBanner: CGFloat = (!store.isAccessibilityGranted && !store.isDemoMode) ? 54 : (store.isDemoMode ? 42 : 0)
-        let height: CGFloat = min(max(CGFloat(rows) * 102 + 128 + extraBanner, 220), 500)
-
-        let margin: CGFloat = 16
-        var originX = anchorX - width / 2.0
-        originX = max(fullFrame.minX + margin, min(originX, fullFrame.maxX - width - margin))
-
-        var originY = dockTopY + 12
-        originY = min(originY, fullFrame.maxY - height - 42)
-
-        panel.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
+        applyPanelFrame(anchorX: anchorX, dockTopY: dockTopY)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
+    func repositionIfVisible() {
+        guard panel.isVisible else { return }
+        applyPanelFrame(anchorX: lastAnchorX, dockTopY: lastDockTopY)
+    }
+
+    private func applyPanelFrame(anchorX: CGFloat, dockTopY: CGFloat) {
+        let screen = NSScreen.screens.first { anchorX >= $0.frame.minX && anchorX <= $0.frame.maxX } ?? NSScreen.main
+        let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let style = store.activeFolder?.popoverStyle ?? .compactGrid
+        let showPermBanner = !store.isAccessibilityGranted && !store.isDemoMode
+        let metrics = FolderPopoverMetrics.compute(
+            style: style,
+            appCount: store.activeTrackedApps.count,
+            showPermissionBanner: showPermBanner,
+            showDemoBanner: store.isDemoMode,
+            isEditing: viewState.isEditing
+        )
+
+        let margin: CGFloat = 16
+        var originX = anchorX - metrics.width / 2.0
+        originX = max(fullFrame.minX + margin, min(originX, fullFrame.maxX - metrics.width - margin))
+
+        // Keep the bottom caret aimed directly at the clicked Dock folder icon even near screen edges
+        let panelMidX = originX + metrics.width / 2.0
+        viewState.pointerOffsetX = anchorX - panelMidX
+
+        var originY = dockTopY + 6
+        originY = min(originY, fullFrame.maxY - metrics.height - 42)
+
+        panel.setFrame(NSRect(x: originX, y: originY, width: metrics.width, height: metrics.height), display: true)
+    }
+
     func hide() {
+        viewState.hoveredTipID = nil
         panel.orderOut(nil)
     }
 

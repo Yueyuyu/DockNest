@@ -16,6 +16,7 @@ final class StudioUIState: ObservableObject {
     @Published var installedApps: [InstalledAppInfo] = []
     @Published var hoveredAppID: String? = nil
     @Published var hoveredFolderTabID: String? = nil
+    @Published var hoveredTipID: String? = nil
     @Published var draggingBundleID: String? = nil
     @Published var isConfirmingFactoryReset: Bool = false
     @Published var pendingDeleteFolder: FolderGroupConfig? = nil
@@ -74,39 +75,54 @@ struct StudioView: View {
                     .padding(.bottom, 12)
                     .zIndex(50)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 14) {
-                        if let msg = store.lastActionMessage {
-                            toastGlassBanner(message: msg, t: t)
-                        }
+                ZStack {
+                    VStack(spacing: 0) {
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 14) {
+                                if store.corruptedConfigURL != nil {
+                                    corruptedConfigBanner(t: t)
+                                }
 
-                        if state.isShowingSettings {
-                            settingsWorkspace(t: t)
-                        } else if let folder = store.activeFolder {
-                            heroCoverStage(folder: folder, t: t)
-                                .zIndex(30)
+                                if let msg = store.lastActionMessage {
+                                    toastGlassBanner(message: msg, t: t)
+                                }
 
-                            glassAppShelf(folder: folder, t: t)
-                                .zIndex(10)
+                                if state.isShowingSettings {
+                                    settingsWorkspace(t: t)
+                                } else if let folder = store.activeFolder {
+                                    heroCoverStage(folder: folder, t: t)
+                                        .zIndex(30)
 
-                            if state.isAddingApp {
-                                addAppGlassDrawer(folder: folder, t: t)
+                                    glassAppShelf(folder: folder, t: t)
+                                        .zIndex(state.hoveredTipID == "popoverStyle" ? 40 : 10)
+
+                                    if state.isAddingApp {
+                                        addAppGlassDrawer(folder: folder, t: t)
+                                    }
+                                }
                             }
+                            .padding(.horizontal, 24)
+                            .padding(.top, 2)
+                            .padding(.bottom, 20)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        bottomStatusBar(t: t)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 2)
-                    .padding(.bottom, 20)
+
+                    if state.languageMenuState.isOpen {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    state.languageMenuState.isOpen = false
+                                }
+                            }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                bottomStatusBar(t: t)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if state.languageMenuState.isOpen { state.languageMenuState.isOpen = false }
-            }
 
             // Liquid Glass Delete Folder Confirmation Overlay
             if let folderToDelete = state.pendingDeleteFolder {
@@ -156,7 +172,7 @@ struct StudioView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
 
                         if showClose {
                             Button {
@@ -171,8 +187,17 @@ struct StudioView: View {
                                     .background(Circle().fill(Color.primary.opacity(0.09)))
                                     .contentShape(Circle())
                             }
-                            .buttonStyle(.plain)
-                            .help(t.deleteFolder)
+                            .buttonStyle(.liquidPlain)
+                            .onHover { hovering in
+                                state.hoveredTipID = hovering ? "del:\(folder.id)" : (state.hoveredTipID == "del:\(folder.id)" ? nil : state.hoveredTipID)
+                            }
+                            .overlay(alignment: .bottom) {
+                                if state.hoveredTipID == "del:\(folder.id)" {
+                                    LiquidTooltipBubble(text: t.deleteFolder)
+                                        .offset(y: 28)
+                                        .zIndex(300)
+                                }
+                            }
                         }
                     }
                     .padding(.leading, 13)
@@ -213,8 +238,17 @@ struct StudioView: View {
                         .frame(width: 26, height: 26)
                         .background(Circle().fill(Color.primary.opacity(0.07)))
                 }
-                .buttonStyle(.plain)
-                .help(t.newFolder)
+                .buttonStyle(.liquidPlain)
+                .onHover { hovering in
+                    state.hoveredTipID = hovering ? "newFolder" : (state.hoveredTipID == "newFolder" ? nil : state.hoveredTipID)
+                }
+                .overlay(alignment: .bottom) {
+                    if state.hoveredTipID == "newFolder" {
+                        LiquidTooltipBubble(text: t.newFolder)
+                            .offset(y: 30)
+                            .zIndex(300)
+                    }
+                }
 
                 Rectangle()
                     .fill(Color.primary.opacity(0.14))
@@ -250,7 +284,7 @@ struct StudioView: View {
                     )
                     .foregroundColor(state.isShowingSettings ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary.opacity(0.74))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
             }
             .padding(4)
             .background(
@@ -318,7 +352,7 @@ struct StudioView: View {
                             )
                             .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                     }
                 }
 
@@ -343,7 +377,7 @@ struct StudioView: View {
                                 Button("\(pct)%") {
                                     store.setDockBackgroundOpacity(Double(pct) / 100.0)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.liquidPlain)
                                 .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -394,7 +428,7 @@ struct StudioView: View {
                     Button(t.nativeDefaultLabel) {
                         store.setDockIconSpacing(0)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
                     .font(.system(size: 10.5, weight: abs(store.config.dockIconSpacing) < 0.5 ? .semibold : .medium))
                     .lineLimit(1)
                     .fixedSize()
@@ -413,7 +447,128 @@ struct StudioView: View {
             .padding(16)
             .background(glassCardBackground)
 
-            // Card 2: Dock Takeover, Accessibility Permission & Startup
+            // Card 2: Independent Folder Popover Appearance (6-tint 3x2 grid + 15%-100% opacity + live preview button)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(t.popoverAppearanceTitle)
+                        .font(.system(size: 13.5, weight: .bold))
+                    Spacer()
+                    Button {
+                        onPreviewFolder()
+                    } label: {
+                        Text(t.previewPopover)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.white.opacity(0.84))
+                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
+                            )
+                            .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
+                    }
+                    .buttonStyle(.liquidPlain)
+                }
+
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10)
+                    ],
+                    spacing: 8
+                ) {
+                    ForEach(PopoverSurfaceTint.allCases) { tint in
+                        let selected = store.config.popoverSurfaceTint == tint
+                        Button {
+                            store.setPopoverSurfaceTint(tint)
+                        } label: {
+                            HStack(spacing: 9) {
+                                if tint == .followSystem {
+                                    ZStack {
+                                        Circle()
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: [Color.white, Color(red: 0.10, green: 0.13, blue: 0.20)],
+                                                    startPoint: .topLeading,
+                                                    endPoint: .bottomTrailing
+                                                )
+                                            )
+                                    }
+                                    .frame(width: 18, height: 18)
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5))
+                                } else {
+                                    Circle()
+                                        .fill(Color(tint.resolvedBaseColor(systemIsDark: false)))
+                                        .frame(width: 18, height: 18)
+                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5))
+                                }
+
+                                Text(t.popoverTintName(tint))
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(.accentColor)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected ? Color.white.opacity(0.86) : Color.primary.opacity(0.04))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.30), lineWidth: selected ? 1.5 : 1)
+                                    )
+                            )
+                            .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
+                        }
+                        .buttonStyle(.liquidPlain)
+                    }
+                }
+
+                Divider().opacity(0.28)
+
+                HStack(spacing: 10) {
+                    LiquidSizeStepper(
+                        label: t.opacityLabel,
+                        value: round(store.config.popoverBackgroundOpacity * 100),
+                        minVal: 15,
+                        maxVal: 100,
+                        step: 5,
+                        unit: "%",
+                        onChange: { store.setPopoverBackgroundOpacity($0 / 100.0) }
+                    )
+
+                    HStack(spacing: 4) {
+                        ForEach([45, 70, 88, 100], id: \.self) { pct in
+                            let active = abs(Int(round(store.config.popoverBackgroundOpacity * 100)) - pct) <= 2
+                            Button("\(pct)%") {
+                                store.setPopoverBackgroundOpacity(Double(pct) / 100.0)
+                            }
+                            .buttonStyle(.liquidPlain)
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                            )
+                            .foregroundColor(active ? .accentColor : .secondary)
+                        }
+                    }
+
+                    Spacer()
+                }
+            }
+            .padding(16)
+            .background(glassCardBackground)
+
+            // Card 3: Dock Takeover, Accessibility Permission & Startup
             VStack(alignment: .leading, spacing: 12) {
                 Text(t.dockBehaviorTitle)
                     .font(.system(size: 13.5, weight: .bold))
@@ -448,7 +603,7 @@ struct StudioView: View {
                             .padding(.vertical, 6.5)
                             .background(Capsule().fill(store.config.takeoverNativeDock ? Color.white.opacity(0.85) : Color.accentColor))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
                 }
 
                 Divider().opacity(0.28)
@@ -486,7 +641,7 @@ struct StudioView: View {
                                 .padding(.vertical, 6.5)
                                 .background(Capsule().fill(Color.orange))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                     }
                 }
 
@@ -537,7 +692,7 @@ struct StudioView: View {
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
 
                 Spacer()
 
@@ -546,7 +701,7 @@ struct StudioView: View {
                         Button(t.cancelBtn) {
                             state.isConfirmingFactoryReset = false
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.secondary)
 
@@ -565,7 +720,7 @@ struct StudioView: View {
                                 .padding(.vertical, 6.5)
                                 .background(Capsule().fill(Color.red))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                     }
                 } else {
                     Button {
@@ -584,7 +739,7 @@ struct StudioView: View {
                                     .overlay(Capsule().strokeBorder(Color.red.opacity(0.25), lineWidth: 1))
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
                 }
             }
             .padding(.horizontal, 16)
@@ -641,7 +796,7 @@ struct StudioView: View {
                                     .background(Capsule().fill(active ? Color.white.opacity(0.88) : Color.clear))
                                     .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.liquidPlain)
                         }
                     }
                     .padding(3)
@@ -652,6 +807,7 @@ struct StudioView: View {
                 HStack(spacing: 8) {
                     ForEach(FolderGlassTheme.allCases) { theme in
                         let colors = theme.gradientColors
+                        let tipKey = "theme:\(theme.rawValue)"
                         Button {
                             var updated = folder
                             updated.glassTheme = theme
@@ -667,10 +823,20 @@ struct StudioView: View {
                                     )
                                 )
                         }
-                        .buttonStyle(.plain)
-                        .help(t.glassTheme(theme))
+                        .buttonStyle(.liquidPlain)
+                        .onHover { hovering in
+                            state.hoveredTipID = hovering ? tipKey : (state.hoveredTipID == tipKey ? nil : state.hoveredTipID)
+                        }
+                        .overlay(alignment: .bottom) {
+                            if state.hoveredTipID == tipKey {
+                                LiquidTooltipBubble(text: t.glassTheme(theme))
+                                    .offset(y: 28)
+                            }
+                        }
+                        .zIndex(state.hoveredTipID == tipKey ? 200 : 1)
                     }
                 }
+                .zIndex(60)
 
                 if folder.coverStyle == .symbol {
                     HStack(spacing: 6) {
@@ -687,7 +853,7 @@ struct StudioView: View {
                                         Circle().fill(folder.symbolName == item.name ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.liquidPlain)
                         }
                     }
                 }
@@ -713,24 +879,51 @@ struct StudioView: View {
                             )
                             .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
+                    .onHover { hovering in
+                        state.hoveredTipID = hovering ? "preview" : (state.hoveredTipID == "preview" ? nil : state.hoveredTipID)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if state.hoveredTipID == "preview" {
+                            LiquidTooltipBubble(text: t.previewPopoverTooltip)
+                                .offset(y: -34)
+                        }
+                    }
+                    .zIndex(state.hoveredTipID == "preview" ? 200 : 1)
 
                     Button {
                         store.simulateIncomingMessage(forFolderID: folder.id)
                     } label: {
-                        Image(systemName: "bell.badge")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.primary.opacity(0.82))
-                            .frame(width: 32, height: 30)
-                            .background(
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.07))
-                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
-                            )
+                        HStack(spacing: 5) {
+                            Image(systemName: "bell.badge")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(t.simulateMsg)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .foregroundColor(.primary.opacity(0.84))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(0.07))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                        )
                     }
-                    .buttonStyle(.plain)
-                    .help(t.simulateMsg)
+                    .buttonStyle(.liquidPlain)
+                    .onHover { hovering in
+                        state.hoveredTipID = hovering ? "simulate" : (state.hoveredTipID == "simulate" ? nil : state.hoveredTipID)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if state.hoveredTipID == "simulate" {
+                            LiquidTooltipBubble(text: t.simulateMsgTooltip)
+                                .offset(y: -34)
+                        }
+                    }
+                    .zIndex(state.hoveredTipID == "simulate" ? 200 : 1)
                 }
+                .zIndex(80)
 
                 Text(t.hiddenInFolderBadge)
                     .font(.system(size: 10))
@@ -754,28 +947,46 @@ struct StudioView: View {
 
                 Spacer()
 
-                HStack(spacing: 2) {
-                    ForEach([3, 4], id: \.self) { cols in
-                        let active = folder.gridColumns == cols
-                        Button {
-                            var updated = folder
-                            updated.gridColumns = cols
-                            store.updateFolder(updated)
-                        } label: {
-                            Text(cols == 3 ? t.columns3 : t.columns4)
-                                .font(.system(size: 11, weight: active ? .semibold : .medium))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(active ? Color.white.opacity(0.85) : Color.clear))
-                                .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                HStack(spacing: 6) {
+                    Text(t.popoverStyleLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    HStack(spacing: 2) {
+                        ForEach(FolderPopoverStyle.allCases) { style in
+                            let active = folder.popoverStyle == style
+                            Button {
+                                var updated = folder
+                                updated.popoverStyle = style
+                                store.updateFolder(updated)
+                            } label: {
+                                Text(t.popoverStyle(style))
+                                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(active ? Color.white.opacity(0.88) : Color.clear))
+                                    .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                            }
+                            .buttonStyle(.liquidPlain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .onHover { hovering in
+                        state.hoveredTipID = hovering ? "popoverStyle" : (state.hoveredTipID == "popoverStyle" ? nil : state.hoveredTipID)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if state.hoveredTipID == "popoverStyle" {
+                            LiquidTooltipBubble(text: t.popoverStyleTooltip)
+                                .offset(y: -32)
+                        }
+                    }
+                    .zIndex(state.hoveredTipID == "popoverStyle" ? 200 : 1)
                 }
-                .padding(2)
-                .background(Capsule().fill(Color.primary.opacity(0.07)))
 
                 Button {
                     if !state.isAddingApp {
@@ -799,7 +1010,7 @@ struct StudioView: View {
                     .background(Capsule().fill(Color.accentColor.opacity(0.14)))
                     .foregroundColor(.accentColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
             }
 
             if apps.isEmpty {
@@ -837,7 +1048,7 @@ struct StudioView: View {
                                             .foregroundColor(.secondary)
                                             .background(Circle().fill(Color.white).padding(2))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.liquidPlain)
                                     .offset(x: 6, y: -6)
                                 } else if let badge = app.displayBadgeText {
                                     Text(badge)
@@ -922,7 +1133,7 @@ struct StudioView: View {
                             .background(Capsule().fill(active ? Color.accentColor : Color.primary.opacity(0.06)))
                             .foregroundColor(active ? .white : .primary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
                 }
 
                 Spacer()
@@ -966,7 +1177,7 @@ struct StudioView: View {
                                 .background(Capsule().fill(added ? Color.red.opacity(0.14) : Color.accentColor.opacity(0.14)))
                                 .foregroundColor(added ? .red : .accentColor)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -1010,7 +1221,7 @@ struct StudioView: View {
                     .padding(.vertical, 4.5)
                     .background(Capsule().fill(Color.orange.opacity(0.14)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
             }
 
             Spacer()
@@ -1033,7 +1244,7 @@ struct StudioView: View {
                                 .overlay(Capsule().strokeBorder(active ? Color.white : Color.clear, lineWidth: 1))
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
 
                 Button {
                     onQuitDockNest()
@@ -1051,7 +1262,7 @@ struct StudioView: View {
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
             }
         }
         .padding(.horizontal, 22)
@@ -1071,6 +1282,66 @@ struct StudioView: View {
             )
     }
 
+    private func corruptedConfigBanner(t: L10n) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.orange)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Color.orange.opacity(0.16)))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(t.corruptedConfigTitle)
+                    .font(.system(size: 12.5, weight: .bold))
+                Text(t.corruptedConfigMessage)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Button {
+                    store.revealCorruptedConfigInFinder()
+                } label: {
+                    Text(t.revealConfigInFinder)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(.liquidPlain)
+
+                Button {
+                    _ = store.recoverFromCorruptedConfig()
+                } label: {
+                    Text(t.backupAndResetConfig)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.orange))
+                }
+                .buttonStyle(.liquidPlain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.orange.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.38), lineWidth: 1)
+                )
+        )
+    }
+
     private func toastGlassBanner(message: String, t: L10n) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
@@ -1081,7 +1352,7 @@ struct StudioView: View {
             Button(t.closeBtn) {
                 store.lastActionMessage = nil
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.liquidPlain)
             .font(.system(size: 11))
             .foregroundColor(.secondary)
         }
@@ -1128,7 +1399,7 @@ struct StudioView: View {
                             .padding(.vertical, 8.5)
                             .background(Capsule().fill(Color.black.opacity(0.07)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
 
                     Button {
                         withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
@@ -1143,7 +1414,7 @@ struct StudioView: View {
                             .padding(.vertical, 8.5)
                             .background(Capsule().fill(Color.red))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
                 }
                 .padding(.top, 4)
             }

@@ -1,5 +1,42 @@
 import SwiftUI
 
+/// 替代系统 plain 按钮样式：整个标签区域（含内边距、透明背景、Spacer）都可点击。
+/// 原生 `.plain` 只响应标签里「不透明像素」，未选中分段按钮（背景为 Color.clear）、
+/// 下拉菜单行右侧空白等位置会出现点不动的现象。
+struct LiquidHitPlainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.72 : 1)
+    }
+}
+
+extension ButtonStyle where Self == LiquidHitPlainButtonStyle {
+    static var liquidPlain: LiquidHitPlainButtonStyle { LiquidHitPlainButtonStyle() }
+}
+
+/// Instant zero-delay macOS-style floating hover tooltip (avoids sluggish/swallowed native .help on borderless glass windows).
+struct LiquidTooltipBubble: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundColor(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(Color(red: 0.10, green: 0.12, blue: 0.17).opacity(0.97))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
+                    .shadow(color: Color.black.opacity(0.24), radius: 8, y: 3)
+            )
+            .allowsHitTesting(false)
+    }
+}
+
 @MainActor
 final class LiquidPopoverToggleState: ObservableObject {
     @Published var isOpen: Bool = false
@@ -50,7 +87,7 @@ struct LiquidLanguagePicker: View {
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.liquidPlain)
         .overlay(alignment: .topTrailing) {
             if state.isOpen {
                 VStack(spacing: 2) {
@@ -95,7 +132,7 @@ struct LiquidLanguagePicker: View {
                                     .fill(isSelected ? Color.accentColor.opacity(0.11) : (isHovered ? Color.black.opacity(0.05) : Color.clear))
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                         .onHover { hovering in
                             state.hoveredID = hovering ? item.lang.rawValue : nil
                         }
@@ -149,7 +186,7 @@ struct LiquidMoreMenu: View {
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.liquidPlain)
         .overlay(alignment: .topTrailing) {
             if state.isOpen {
                 VStack(spacing: 2) {
@@ -177,7 +214,7 @@ struct LiquidMoreMenu: View {
                                     .fill(isHovered ? (item.isDestructive ? Color.red.opacity(0.10) : Color.black.opacity(0.05)) : Color.clear)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                         .onHover { hovering in
                             state.hoveredID = hovering ? item.id : nil
                         }
@@ -245,7 +282,7 @@ struct LiquidTogglePill: View {
                     )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.liquidPlain)
     }
 }
 
@@ -276,7 +313,7 @@ struct LiquidSizeStepper: View {
                         .frame(width: 28, height: 24)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
                 .disabled(value <= minVal)
                 .opacity(value <= minVal ? 0.30 : 0.90)
 
@@ -293,7 +330,7 @@ struct LiquidSizeStepper: View {
                         .frame(width: 28, height: 24)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.liquidPlain)
                 .disabled(value >= maxVal)
                 .opacity(value >= maxVal ? 0.30 : 0.90)
             }

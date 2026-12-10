@@ -2,208 +2,346 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct FolderPopoverMetrics: Equatable {
+    let style: FolderPopoverStyle
+    let columns: Int
+    let rows: Int
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let pointerHeight: CGFloat
+    let requiresScroll: Bool
+
+    static func compute(
+        style: FolderPopoverStyle,
+        appCount: Int,
+        showPermissionBanner: Bool,
+        showDemoBanner: Bool,
+        isEditing: Bool = false
+    ) -> FolderPopoverMetrics {
+        let pointerH: CGFloat = 9
+        let bannerExtra: CGFloat = (showPermissionBanner ? 52 : 0)
+            + (showDemoBanner ? 40 : 0)
+            + (isEditing ? 30 : 0)
+
+        if appCount <= 0 {
+            return FolderPopoverMetrics(
+                style: style,
+                columns: 2,
+                rows: 1,
+                width: 262,
+                height: 196 + bannerExtra + pointerH,
+                cornerRadius: 26,
+                pointerHeight: pointerH,
+                requiresScroll: false
+            )
+        }
+
+        switch style {
+        case .horizontalCapsule:
+            let cols = min(appCount, 6)
+            let rows = Int(ceil(Double(appCount) / Double(cols)))
+            if rows == 1 {
+                // Sleek single-row floating capsule: [Apps... | Actions]（不再显示文件夹标题与应用数）
+                let tileWidth: CGFloat = 70
+                let tileSpacing: CGFloat = 8
+                let tilesSpan = CGFloat(cols) * tileWidth + CGFloat(max(0, cols - 1)) * tileSpacing
+                let width = max(190, min(79 + tilesSpan, 620))
+                let height = 114 + bannerExtra + pointerH
+                return FolderPopoverMetrics(
+                    style: style,
+                    columns: cols,
+                    rows: 1,
+                    width: width,
+                    height: height,
+                    cornerRadius: 26,
+                    pointerHeight: pointerH,
+                    requiresScroll: false
+                )
+            } else {
+                // 7+ apps wrap neatly into 6-column scrollable rows
+                let width: CGFloat = 532
+                let tileRowHeight: CGFloat = 88
+                let rowSpacing: CGFloat = 10
+                let gridHeight = CGFloat(rows) * tileRowHeight + CGFloat(max(0, rows - 1)) * rowSpacing + 8
+                let chromeHeight: CGFloat = 74 + bannerExtra + pointerH
+                let naturalHeight = chromeHeight + gridHeight
+                let maxPanelHeight: CGFloat = 480
+                return FolderPopoverMetrics(
+                    style: style,
+                    columns: 6,
+                    rows: rows,
+                    width: width,
+                    height: min(max(naturalHeight, 210 + pointerH), maxPanelHeight),
+                    cornerRadius: 26,
+                    pointerHeight: pointerH,
+                    requiresScroll: naturalHeight > maxPanelHeight
+                )
+            }
+
+        case .compactGrid:
+            // Smart symmetric column adaptation:
+            // 1 -> 1x1, 2 -> 2x1, 3-4 -> 2x2, 5-6 -> 3x2, 7-9 -> 3x3, 10+ -> 4xN
+            let cols: Int
+            let width: CGFloat
+            switch appCount {
+            case 1:
+                cols = 1
+                width = 212
+            case 2...4:
+                cols = 2
+                width = 252
+            case 5...9:
+                cols = 3
+                width = 342
+            default:
+                cols = 4
+                width = 432
+            }
+
+            let rows = Int(ceil(Double(appCount) / Double(cols)))
+            let tileRowHeight: CGFloat = 94
+            let rowSpacing: CGFloat = 10
+            let gridHeight = CGFloat(rows) * tileRowHeight + CGFloat(max(0, rows - 1)) * rowSpacing + 8
+            let chromeHeight: CGFloat = 76 + bannerExtra + pointerH
+            let naturalHeight = chromeHeight + gridHeight
+            let maxPanelHeight: CGFloat = 500
+            let finalHeight = min(max(naturalHeight, 178 + pointerH), maxPanelHeight)
+
+            return FolderPopoverMetrics(
+                style: style,
+                columns: cols,
+                rows: rows,
+                width: width,
+                height: finalHeight,
+                cornerRadius: 26,
+                pointerHeight: pointerH,
+                requiresScroll: naturalHeight > maxPanelHeight
+            )
+        }
+    }
+}
+
+/// Seamless Liquid Glass rounded card merged with a soft bottom anchor caret.
+struct PopoverBubbleShape: InsettableShape {
+    var cornerRadius: CGFloat = 26
+    var pointerWidth: CGFloat = 16
+    var pointerHeight: CGFloat = 9
+    var pointerOffsetX: CGFloat = 0
+    var insetAmount: CGFloat = 0
+
+    func inset(by amount: CGFloat) -> PopoverBubbleShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    func path(in rawRect: CGRect) -> Path {
+        let rect = rawRect.insetBy(dx: insetAmount, dy: insetAmount)
+        let r = min(max(4, cornerRadius - insetAmount), rect.width / 2, max(8, (rect.height - pointerHeight) / 2))
+        let cardBottom = rect.maxY - pointerHeight
+        let minCenter = rect.minX + r + pointerWidth / 2 + 6
+        let maxCenter = rect.maxX - r - pointerWidth / 2 - 6
+        let cx = min(max(rect.midX + pointerOffsetX, minCenter), maxCenter)
+        let halfW = pointerWidth / 2
+
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.maxX, y: cardBottom - r))
+        p.addArc(
+            center: CGPoint(x: rect.maxX - r, y: cardBottom - r),
+            radius: r,
+            startAngle: .degrees(0),
+            endAngle: .degrees(90),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: cx + halfW + 2, y: cardBottom))
+        p.addQuadCurve(
+            to: CGPoint(x: cx + 1.5, y: rect.maxY - 1.2),
+            control: CGPoint(x: cx + halfW * 0.45, y: cardBottom + 1)
+        )
+        p.addQuadCurve(
+            to: CGPoint(x: cx - 1.5, y: rect.maxY - 1.2),
+            control: CGPoint(x: cx, y: rect.maxY + 0.6)
+        )
+        p.addQuadCurve(
+            to: CGPoint(x: cx - halfW - 2, y: cardBottom),
+            control: CGPoint(x: cx - halfW * 0.45, y: cardBottom + 1)
+        )
+        p.addLine(to: CGPoint(x: rect.minX + r, y: cardBottom))
+        p.addArc(
+            center: CGPoint(x: rect.minX + r, y: cardBottom - r),
+            radius: r,
+            startAngle: .degrees(90),
+            endAngle: .degrees(180),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addArc(
+            center: CGPoint(x: rect.minX + r, y: rect.minY + r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
 @MainActor
 final class FolderViewState: ObservableObject {
     @Published var isEditing: Bool = false
     @Published var hoveredAppID: String? = nil
+    @Published var hoveredTipID: String? = nil
     @Published var draggingBundleID: String? = nil
+    @Published var pointerOffsetX: CGFloat = 0
 }
 
+/// Supports both Smart Compact Grid (Option B, default) and Horizontal Liquid Capsule (Option A),
+/// decoupling high-frost legibility from Dock background opacity so text never bleeds through.
 struct FolderPopoverView: View {
     @ObservedObject var store: DockNestStore
     @ObservedObject var viewState: FolderViewState
     var onDismiss: () -> Void
     var onOpenStudio: () -> Void
+    var onLayoutMetricsChanged: (() -> Void)? = nil
 
     private var currentFolder: FolderGroupConfig? {
         store.activeFolder
     }
 
-    private var gridColumnCount: Int {
-        max(3, min(currentFolder?.gridColumns ?? 3, 4))
-    }
-
-    private var panelWidth: CGFloat {
-        gridColumnCount == 4 ? 436 : 356
-    }
-
-    private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 12), count: gridColumnCount)
-    }
-
     var body: some View {
         let t = store.l10n
         let apps = store.activeTrackedApps
-        let tint = store.config.dockSurfaceTint
-        let alpha = store.config.dockBackgroundOpacity
+        let style = currentFolder?.popoverStyle ?? .compactGrid
+        let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let popTint = store.config.popoverSurfaceTint
+        let isDark = popTint.resolvedIsDark(systemIsDark: systemIsDark)
+        let popColor = popTint.resolvedBaseColor(systemIsDark: systemIsDark)
+        let popOpacity = max(0.15, min(store.config.popoverBackgroundOpacity, 1.0))
+        let showPermBanner = !store.isAccessibilityGranted && !store.isDemoMode
+        let metrics = FolderPopoverMetrics.compute(
+            style: style,
+            appCount: apps.count,
+            showPermissionBanner: showPermBanner,
+            showDemoBanner: store.isDemoMode,
+            isEditing: viewState.isEditing
+        )
+        let bubbleShape = PopoverBubbleShape(
+            cornerRadius: metrics.cornerRadius,
+            pointerWidth: 16,
+            pointerHeight: metrics.pointerHeight,
+            pointerOffsetX: viewState.pointerOffsetX
+        )
+
+        let primaryInk = isDark ? Color.white : Color(red: 0.07, green: 0.10, blue: 0.17)
+        let secondaryInk = isDark ? Color.white.opacity(0.66) : Color(red: 0.34, green: 0.40, blue: 0.49)
 
         ZStack {
             VisualEffectBackdrop(
-                material: tint.isDark ? .hudWindow : .popover,
-                blendingMode: .behindWindow
+                material: isDark ? .hudWindow : .popover,
+                blendingMode: .behindWindow,
+                alpha: CGFloat(max(0.35, min(popOpacity + 0.18, 1.0)))
             )
-            .opacity(max(0.15, min(alpha + 0.15, 1.0)))
 
-            Color(tint.baseColor)
-                .opacity(max(0.10, alpha))
+            Color(popColor)
+                .opacity(popOpacity)
 
-            // Crystal Liquid Glass specular sheen
             LinearGradient(
-                colors: [Color.white.opacity(tint.isDark ? 0.14 : 0.28), Color.white.opacity(0.03), Color.clear],
+                colors: [
+                    Color.white.opacity(isDark ? 0.11 : 0.60),
+                    Color.white.opacity(isDark ? 0.02 : 0.10),
+                    Color.clear
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .allowsHitTesting(false)
 
-            VStack(spacing: 12) {
-                headerBar(t: t)
-
-                if !store.isAccessibilityGranted && !store.isDemoMode {
-                    permissionBanner(t: t)
-                }
-
-                if store.isDemoMode {
-                    demoBanner(t: t)
-                }
-
-                folderGridSection(apps: apps, t: t)
-
-                footerBar(apps: apps, t: t)
+            if style == .horizontalCapsule && !apps.isEmpty && metrics.rows == 1 {
+                horizontalSingleRowContent(
+                    apps: apps,
+                    metrics: metrics,
+                    showPermBanner: showPermBanner,
+                    t: t,
+                    isDark: isDark,
+                    primaryInk: primaryInk,
+                    secondaryInk: secondaryInk
+                )
+            } else {
+                compactGridContent(
+                    apps: apps,
+                    metrics: metrics,
+                    showPermBanner: showPermBanner,
+                    t: t,
+                    isDark: isDark,
+                    primaryInk: primaryInk,
+                    secondaryInk: secondaryInk
+                )
             }
-            .padding(18)
         }
-        .preferredColorScheme(tint.isDark ? .dark : .light)
-        .frame(width: panelWidth)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .preferredColorScheme(isDark ? .dark : .light)
+        .frame(width: metrics.width)
+        .frame(maxHeight: .infinity)
+        .clipShape(bubbleShape)
         .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
+            bubbleShape
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(tint.isDark ? 0.30 : 0.65),
-                            Color.white.opacity(tint.isDark ? 0.08 : 0.20)
+                            isDark ? Color.white.opacity(0.24) : Color.white.opacity(0.96),
+                            isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.10)
                         ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        startPoint: .top,
+                        endPoint: .bottom
                     ),
-                    lineWidth: 1.2
+                    lineWidth: 1.1
                 )
         )
     }
 
-    private func headerBar(t: L10n) -> some View {
-        HStack(spacing: 8) {
-            Text(currentFolder?.name ?? t.appDisplayName)
-                .font(.system(size: 16, weight: .bold))
-                .lineLimit(1)
+    // MARK: - Option A: Single-Row Horizontal Capsule
 
-            if let summary = store.activeDockBadgeSummary {
-                Text(summary)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+    private func horizontalSingleRowContent(
+        apps: [TrackedApp],
+        metrics: FolderPopoverMetrics,
+        showPermBanner: Bool,
+        t: L10n,
+        isDark: Bool,
+        primaryInk: Color,
+        secondaryInk: Color
+    ) -> some View {
+        let pillFill = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055)
+
+        return VStack(spacing: 8) {
+            if showPermBanner {
+                permissionBanner(t: t, isDark: isDark, primaryInk: primaryInk)
+            }
+            if store.isDemoMode {
+                demoBanner(t: t, isDark: isDark, primaryInk: primaryInk)
+            }
+            if viewState.isEditing {
+                editingHintStrip(t: t, isDark: isDark, secondaryInk: secondaryInk)
             }
 
-            Spacer()
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    viewState.isEditing.toggle()
-                }
-            } label: {
-                Image(systemName: viewState.isEditing ? "checkmark" : "arrow.up.arrow.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(viewState.isEditing ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                onDismiss()
-                onOpenStudio()
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.primary.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-            .help(t.menuOpenStudio)
-        }
-    }
-
-    private func permissionBanner(t: L10n) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "hand.raised.fill")
-                .foregroundColor(.orange)
-                .font(.system(size: 12))
-            Text(t.accessMissing)
-                .font(.system(size: 11))
-                .foregroundColor(.primary.opacity(0.9))
-                .lineLimit(2)
-            Spacer()
-            Button(t.openSettings) {
-                store.requestAccessibilityPermission()
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .buttonStyle(.borderedProminent)
-            .controlSize(.mini)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.orange.opacity(0.15))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
-        )
-    }
-
-    private func demoBanner(t: L10n) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkles")
-                .foregroundColor(.accentColor)
-                .font(.system(size: 12))
-            Text(t.demoBanner)
-                .font(.system(size: 11))
-                .foregroundColor(.primary.opacity(0.9))
-            Spacer()
-            Button(t.exitDemo) {
-                store.exitDemoMode()
-            }
-            .font(.system(size: 11, weight: .medium))
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.accentColor.opacity(0.15)))
-    }
-
-    private func folderGridSection(apps: [TrackedApp], t: L10n) -> some View {
-        Group {
-            if apps.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "square.grid.2x2")
-                        .font(.system(size: 26))
-                        .foregroundColor(.secondary)
-                    Text(t.emptyFolderTitle)
-                        .font(.system(size: 13, weight: .medium))
-                    Button(t.emptyFolderAction) {
-                        onDismiss()
-                        onOpenStudio()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-            } else {
-                LazyVGrid(columns: columns, spacing: 14) {
+            HStack(spacing: 12) {
+                // Horizontal app strip
+                HStack(spacing: 8) {
                     ForEach(apps) { app in
                         AppTileView(
                             app: app,
+                            isDark: isDark,
+                            primaryInk: primaryInk,
+                            compactCapsule: true,
                             isEditing: viewState.isEditing,
                             isHovering: viewState.hoveredAppID == app.bundleIdentifier,
                             onHoverChange: { hovering in
@@ -216,9 +354,11 @@ struct FolderPopoverView: View {
                             onRemove: {
                                 if let folderID = currentFolder?.id {
                                     store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
+                                    onLayoutMetricsChanged?()
                                 }
                             }
                         )
+                        .frame(width: 70)
                         .onDrag {
                             viewState.draggingBundleID = app.bundleIdentifier
                             return NSItemProvider(object: app.bundleIdentifier as NSString)
@@ -239,44 +379,297 @@ struct FolderPopoverView: View {
                         )
                     }
                 }
-                .padding(.vertical, 4)
+
+                // Right stacked compact utility buttons
+                VStack(spacing: 7) {
+                    reorderButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: false)
+                    studioButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: true)
+                }
+                .zIndex(50)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 12 + metrics.pointerHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
-    private func footerBar(apps: [TrackedApp], t: L10n) -> some View {
-        let unreadApps = apps.filter { $0.hasAnyUnread }
-        let summaryText: String = {
+    // MARK: - Option B: Smart Compact Grid (also used for multi-row 7+ apps in Capsule mode)
+
+    private func compactGridContent(
+        apps: [TrackedApp],
+        metrics: FolderPopoverMetrics,
+        showPermBanner: Bool,
+        t: L10n,
+        isDark: Bool,
+        primaryInk: Color,
+        secondaryInk: Color
+    ) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: metrics.columns)
+
+        return VStack(spacing: 11) {
+            headerBar(t: t, isDark: isDark, primaryInk: primaryInk, secondaryInk: secondaryInk)
+                .zIndex(50)
+
+            if showPermBanner {
+                permissionBanner(t: t, isDark: isDark, primaryInk: primaryInk)
+            }
+
+            if store.isDemoMode {
+                demoBanner(t: t, isDark: isDark, primaryInk: primaryInk)
+            }
+
             if viewState.isEditing {
-                return t.dragReorderHint
+                editingHintStrip(t: t, isDark: isDark, secondaryInk: secondaryInk)
             }
-            if !unreadApps.isEmpty {
-                return unreadApps.prefix(3).map { "\($0.name) \($0.displayBadgeText ?? "•")" }.joined(separator: " · ")
-            }
-            return t.noUnread
-        }()
 
-        return HStack(spacing: 8) {
-            Text(summaryText)
-                .font(.system(size: 11))
-                .foregroundColor(unreadApps.isEmpty ? .secondary : .primary.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer()
-
-            Button {
-                store.simulateIncomingMessage()
-            } label: {
-                Image(systemName: "bell.badge")
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .buttonStyle(.plain)
-            .foregroundColor(.secondary)
-            .help(t.menuSimulate)
+            folderGridSection(
+                apps: apps,
+                columns: columns,
+                compactCapsule: metrics.style == .horizontalCapsule,
+                t: t,
+                isDark: isDark,
+                primaryInk: primaryInk,
+                secondaryInk: secondaryInk
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .zIndex(10)
         }
-        .padding(.top, 8)
-        .overlay(Rectangle().fill(Color.white.opacity(0.25)).frame(height: 1), alignment: .top)
+        .padding(.horizontal, 15)
+        .padding(.top, 14)
+        .padding(.bottom, 14 + metrics.pointerHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    // MARK: - Shared Header, Buttons & Banners
+
+    private func headerBar(t: L10n, isDark: Bool, primaryInk: Color, secondaryInk: Color) -> some View {
+        let pillFill = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055)
+
+        return HStack(spacing: 7) {
+            Text(currentFolder?.name ?? t.appDisplayName)
+                .font(.system(size: 14.5, weight: .bold))
+                .foregroundColor(primaryInk)
+                .lineLimit(1)
+
+            if let summary = store.activeDockBadgeSummary {
+                Text(summary)
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+            }
+
+            Spacer(minLength: 6)
+
+            reorderButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: false)
+            studioButton(t: t, pillFill: pillFill, secondaryInk: secondaryInk, tipAbove: false)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func reorderButton(t: L10n, pillFill: Color, secondaryInk: Color, tipAbove: Bool) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                viewState.isEditing.toggle()
+            }
+            onLayoutMetricsChanged?()
+        } label: {
+            Image(systemName: viewState.isEditing ? "checkmark" : "arrow.up.arrow.down")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(viewState.isEditing ? .accentColor : secondaryInk)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle().fill(viewState.isEditing ? Color.accentColor.opacity(0.22) : pillFill)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.liquidPlain)
+        .onHover { hovering in
+            viewState.hoveredTipID = hovering ? "reorder" : (viewState.hoveredTipID == "reorder" ? nil : viewState.hoveredTipID)
+        }
+        .overlay(alignment: tipAbove ? .topTrailing : .bottomTrailing) {
+            if viewState.hoveredTipID == "reorder" {
+                LiquidTooltipBubble(text: t.reorderAppsTooltip)
+                    .offset(y: tipAbove ? -30 : 30)
+            }
+        }
+        .zIndex(viewState.hoveredTipID == "reorder" ? 200 : 1)
+    }
+
+    private func studioButton(t: L10n, pillFill: Color, secondaryInk: Color, tipAbove: Bool) -> some View {
+        Button {
+            onDismiss()
+            onOpenStudio()
+        } label: {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(secondaryInk)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(pillFill))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.liquidPlain)
+        .onHover { hovering in
+            viewState.hoveredTipID = hovering ? "studio" : (viewState.hoveredTipID == "studio" ? nil : viewState.hoveredTipID)
+        }
+        .overlay(alignment: tipAbove ? .topTrailing : .bottomTrailing) {
+            if viewState.hoveredTipID == "studio" {
+                LiquidTooltipBubble(text: t.menuOpenStudio)
+                    .offset(y: tipAbove ? -30 : 30)
+            }
+        }
+        .zIndex(viewState.hoveredTipID == "studio" ? 200 : 1)
+    }
+
+    private func permissionBanner(t: L10n, isDark: Bool, primaryInk: Color) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "hand.raised.fill")
+                .foregroundColor(.orange)
+                .font(.system(size: 11.5))
+            Text(t.accessMissing)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(primaryInk.opacity(0.92))
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button(t.openSettings) {
+                store.requestAccessibilityPermission()
+            }
+            .font(.system(size: 10.5, weight: .semibold))
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6.5)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.orange.opacity(isDark ? 0.18 : 0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+                )
+        )
+    }
+
+    private func demoBanner(t: L10n, isDark: Bool, primaryInk: Color) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "sparkles")
+                .foregroundColor(.accentColor)
+                .font(.system(size: 11.5))
+            Text(t.demoBanner)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(primaryInk.opacity(0.90))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(t.exitDemo) {
+                store.exitDemoMode()
+                onLayoutMetricsChanged?()
+            }
+            .font(.system(size: 10.5, weight: .semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.accentColor.opacity(isDark ? 0.22 : 0.12))
+        )
+    }
+
+    private func editingHintStrip(t: L10n, isDark: Bool, secondaryInk: Color) -> some View {
+        Text(t.dragReorderHint)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundColor(secondaryInk)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+            )
+    }
+
+    private func folderGridSection(
+        apps: [TrackedApp],
+        columns: [GridItem],
+        compactCapsule: Bool,
+        t: L10n,
+        isDark: Bool,
+        primaryInk: Color,
+        secondaryInk: Color
+    ) -> some View {
+        Group {
+            if apps.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 24))
+                        .foregroundColor(secondaryInk)
+                    Text(t.emptyFolderTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(primaryInk)
+                    Button(t.emptyFolderAction) {
+                        onDismiss()
+                        onOpenStudio()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, 16)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(apps) { app in
+                            AppTileView(
+                                app: app,
+                                isDark: isDark,
+                                primaryInk: primaryInk,
+                                compactCapsule: compactCapsule,
+                                isEditing: viewState.isEditing,
+                                isHovering: viewState.hoveredAppID == app.bundleIdentifier,
+                                onHoverChange: { hovering in
+                                    viewState.hoveredAppID = hovering ? app.bundleIdentifier : nil
+                                },
+                                onTap: {
+                                    store.activateApp(app)
+                                    onDismiss()
+                                },
+                                onRemove: {
+                                    if let folderID = currentFolder?.id {
+                                        store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
+                                        onLayoutMetricsChanged?()
+                                    }
+                                }
+                            )
+                            .onDrag {
+                                viewState.draggingBundleID = app.bundleIdentifier
+                                return NSItemProvider(object: app.bundleIdentifier as NSString)
+                            }
+                            .onDrop(
+                                of: [UTType.plainText],
+                                delegate: PopoverAppDropDelegate(
+                                    targetBundleID: app.bundleIdentifier,
+                                    viewState: viewState,
+                                    onReorder: { sourceID, targetID in
+                                        if let folderID = currentFolder?.id {
+                                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                                store.reorderApp(sourceBundleID: sourceID, targetBundleID: targetID, inFolderID: folderID)
+                                            }
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 1)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
     }
 }
 
@@ -302,6 +695,9 @@ private struct PopoverAppDropDelegate: DropDelegate {
 
 private struct AppTileView: View {
     let app: TrackedApp
+    let isDark: Bool
+    let primaryInk: Color
+    var compactCapsule: Bool = false
     let isEditing: Bool
     let isHovering: Bool
     let onHoverChange: (Bool) -> Void
@@ -309,20 +705,28 @@ private struct AppTileView: View {
     let onRemove: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
+        let iconSize: CGFloat = compactCapsule ? 46 : 52
+        let corner: CGFloat = compactCapsule ? 12 : 13.5
+        let basePad = compactCapsule
+            ? Color.clear
+            : (isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.036))
+        let hoverPad = isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075)
+        let unreadRing = isDark ? Color(red: 0.10, green: 0.12, blue: 0.17) : Color.white
+
+        VStack(spacing: compactCapsule ? 5 : 6) {
             ZStack(alignment: .topTrailing) {
                 Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .frame(width: iconSize, height: iconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                     .shadow(
-                        color: app.hasAnyUnread ? Color.red.opacity(0.28) : Color.black.opacity(0.18),
-                        radius: app.hasAnyUnread ? 8 : 5,
-                        y: 3
+                        color: app.hasAnyUnread ? Color.red.opacity(0.28) : Color.black.opacity(isDark ? 0.34 : 0.14),
+                        radius: app.hasAnyUnread ? 7 : 4,
+                        y: 2.5
                     )
-                    .scaleEffect(isHovering && !isEditing ? 1.08 : 1.0)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.7), value: isHovering)
+                    .scaleEffect(isHovering && !isEditing ? 1.07 : 1.0)
+                    .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHovering)
 
                 if isEditing {
                     Button(action: onRemove) {
@@ -331,20 +735,20 @@ private struct AppTileView: View {
                             .foregroundColor(.red)
                             .background(Circle().fill(Color.white).padding(2))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.liquidPlain)
                     .offset(x: 6, y: -6)
                 } else if let badge = app.displayBadgeText {
                     Text(badge)
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
-                        .padding(.horizontal, badge.count > 1 ? 6 : 0)
-                        .frame(minWidth: 20, minHeight: 20)
+                        .padding(.horizontal, badge.count > 1 ? 5.5 : 0)
+                        .frame(minWidth: 19, minHeight: 19)
                         .background(
                             Capsule()
                                 .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.95), lineWidth: 1.5))
+                                .overlay(Capsule().strokeBorder(unreadRing, lineWidth: 1.8))
                         )
-                        .shadow(color: Color.red.opacity(0.4), radius: 4, y: 1)
+                        .shadow(color: Color.red.opacity(0.35), radius: 3.5, y: 1)
                         .offset(x: 6, y: -5)
                 }
             }
@@ -352,21 +756,31 @@ private struct AppTileView: View {
             HStack(spacing: 4) {
                 if app.isRunning {
                     Circle()
-                        .fill(Color.green)
+                        .fill(Color(red: 0.18, green: 0.80, blue: 0.44))
                         .frame(width: 5, height: 5)
                 }
                 Text(app.name)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: compactCapsule ? 11 : 11.5, weight: .medium))
+                    .foregroundColor(primaryInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
         }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 4)
+        .padding(.vertical, compactCapsule ? 7 : 10)
+        .padding(.horizontal, compactCapsule ? 4 : 6)
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(isHovering && !isEditing ? Color.white.opacity(0.24) : Color.clear)
+                .fill(isHovering && !isEditing ? hoverPad : basePad)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            app.hasAnyUnread
+                                ? Color.red.opacity(isDark ? 0.26 : 0.18)
+                                : (compactCapsule ? Color.clear : Color.white.opacity(isDark ? 0.06 : 0.45)),
+                            lineWidth: 0.8
+                        )
+                )
         )
         .contentShape(Rectangle())
         .onHover { hovering in

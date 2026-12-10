@@ -141,7 +141,7 @@ struct OnboardingView: View {
                                         )
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.liquidPlain)
                             .help(t.glassTheme(theme))
                         }
                     }
@@ -164,7 +164,7 @@ struct OnboardingView: View {
                                     )
                                     .foregroundColor(active ? .white : .primary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.liquidPlain)
                         }
 
                         Spacer()
@@ -260,13 +260,26 @@ struct OnboardingView: View {
                             Button(t.openSettings) {
                                 store.requestAccessibilityPermission()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.liquidPlain)
                             .font(.system(size: 12, weight: .semibold))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .background(Capsule().fill(Color.orange.opacity(0.18)))
                             .foregroundColor(.orange)
                         }
+
+                        Button {
+                            store.skipOnboarding()
+                            onFinished()
+                        } label: {
+                            Text(t.skipOnboarding)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.liquidPlain)
 
                         Button {
                             let entries = state.selectedAppsList.map {
@@ -290,7 +303,7 @@ struct OnboardingView: View {
                                 .padding(.vertical, 9)
                                 .background(Capsule().fill(Color.accentColor))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.liquidPlain)
                     }
                 }
             }
