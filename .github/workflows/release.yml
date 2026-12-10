@@ -5,10 +5,15 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version override (defaults to VERSION file)'
+        required: false
+        default: ''
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-26
     permissions:
       contents: write
 
@@ -16,11 +21,42 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Resolve Version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            RAW_VER="${{ inputs.version }}"
+            RAW_VER="${RAW_VER#v}"
+          else
+            RAW_VER="$(tr -d '[:space:]' < VERSION)"
+          fi
+          echo "version=${RAW_VER}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release version: ${RAW_VER}"
+
+      - name: Run Regression Verification
+        run: |
+          chmod +x scripts/verify.sh
+          ./scripts/verify.sh
+
       - name: Build DockNest.app & DMG
+        env:
+          DOCKNEST_VERSION: ${{ steps.ver.outputs.version }}
+          DOCKNEST_SIGN_IDENTITY: '-'
         run: |
           chmod +x scripts/build_app.sh scripts/build_dmg.sh
           ./scripts/build_app.sh
+          codesign --verify --deep --strict dist/DockNest.app
           ./scripts/build_dmg.sh
+
+      - name: Upload DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DockNest-${{ steps.ver.outputs.version }}-dmg
+          path: dist/DockNest-*.dmg
+          if-no-files-found: error
 
       - name: Upload Release Assets
         if: startsWith(github.ref, 'refs/tags/v')

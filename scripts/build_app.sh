@@ -3,19 +3,32 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="DockNest"
-VERSION="0.4.8"
+VERSION_FILE="${ROOT_DIR}/VERSION"
+if [[ ! -f "${VERSION_FILE}" ]]; then
+  echo "Error: VERSION file not found at ${VERSION_FILE}"
+  exit 1
+fi
+DEFAULT_VERSION="$(tr -d '[:space:]' < "${VERSION_FILE}")"
+VERSION="${DOCKNEST_VERSION:-${DEFAULT_VERSION}}"
+VERSION="${VERSION#v}"
+if [[ -z "${VERSION}" ]]; then
+  echo "Error: empty version string"
+  exit 1
+fi
+
 BUNDLE_ID="dev.docknest.app"
 DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 
 cd "${ROOT_DIR}"
+mkdir -p "${DIST_DIR}"
 
 echo "==> Generating Crystal Liquid Glass logo & .icns..."
 swift "${ROOT_DIR}/scripts/generate_app_icon.swift" \
   "${ROOT_DIR}/docs/logo.png" \
   "${DIST_DIR}/AppIcon.icns"
 
-echo "==> Building ${APP_NAME} (release)..."
+echo "==> Building ${APP_NAME} v${VERSION} (release)..."
 swift build -c release
 
 BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
@@ -56,7 +69,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>${VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
