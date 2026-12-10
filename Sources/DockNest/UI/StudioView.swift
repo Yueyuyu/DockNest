@@ -1,0 +1,1194 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum StudioActiveSection: Equatable {
+    case folder(String)
+    case settings
+}
+
+@MainActor
+final class StudioUIState: ObservableObject {
+    @Published var isShowingSettings: Bool = false
+    @Published var isAddingApp: Bool = false
+    @Published var searchText: String = ""
+    @Published var selectedCategory: AppCategoryFilter = .all
+    @Published var installedApps: [InstalledAppInfo] = []
+    @Published var hoveredAppID: String? = nil
+    @Published var hoveredFolderTabID: String? = nil
+    @Published var draggingBundleID: String? = nil
+    @Published var isConfirmingFactoryReset: Bool = false
+    @Published var pendingDeleteFolder: FolderGroupConfig? = nil
+    let languageMenuState = LiquidPopoverToggleState()
+
+    func refreshInstalledApps() {
+        installedApps = AppCatalog.scanInstalledApps()
+    }
+
+    var filteredInstalledApps: [InstalledAppInfo] {
+        installedApps.filter { app in
+            let matchCategory = selectedCategory == .all || app.category == selectedCategory
+            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchQuery = q.isEmpty
+                || app.name.localizedCaseInsensitiveContains(q)
+                || app.rawFileName.localizedCaseInsensitiveContains(q)
+            return matchCategory && matchQuery
+        }
+    }
+}
+
+/// Edition 1: Adaptive Liquid Glass Studio
+/// Fixed top nav + flexible scrolling workspace (Folders OR Settings/Appearance/Reset) + pinned bottom bar.
+struct StudioView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var store: DockNestStore
+    @ObservedObject var state: StudioUIState
+    var onPreviewFolder: () -> Void
+    var onQuitDockNest: () -> Void
+    var onFactoryResetDone: () -> Void
+
+    var body: some View {
+        let t = store.l10n
+        let isDark = colorScheme == .dark
+
+        ZStack {
+            // Stable Liquid Glass base: crisp frosted translucency over BOTH dark wallpapers and light windows
+            VisualEffectBackdrop(material: isDark ? .hudWindow : .popover, blendingMode: .behindWindow)
+                .ignoresSafeArea()
+
+            Color(isDark ? NSColor(calibratedRed: 0.09, green: 0.11, blue: 0.15, alpha: 0.72) : NSColor(calibratedRed: 0.96, green: 0.97, blue: 0.99, alpha: 0.76))
+                .ignoresSafeArea()
+
+            LinearGradient(
+                colors: [Color.white.opacity(isDark ? 0.08 : 0.42), Color.white.opacity(isDark ? 0.01 : 0.08), Color.clear],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            // Main layout stays strictly inside window bounds so bottom bar is NEVER clipped
+            VStack(spacing: 0) {
+                topFloatingNavBar(t: t)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
+                    .zIndex(50)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 14) {
+                        if let msg = store.lastActionMessage {
+                            toastGlassBanner(message: msg, t: t)
+                        }
+
+                        if state.isShowingSettings {
+                            settingsWorkspace(t: t)
+                        } else if let folder = store.activeFolder {
+                            heroCoverStage(folder: folder, t: t)
+                                .zIndex(30)
+
+                            glassAppShelf(folder: folder, t: t)
+                                .zIndex(10)
+
+                            if state.isAddingApp {
+                                addAppGlassDrawer(folder: folder, t: t)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 2)
+                    .padding(.bottom, 20)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                bottomStatusBar(t: t)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if state.languageMenuState.isOpen { state.languageMenuState.isOpen = false }
+            }
+
+            // Liquid Glass Delete Folder Confirmation Overlay
+            if let folderToDelete = state.pendingDeleteFolder {
+                deleteConfirmationOverlay(folder: folderToDelete, t: t)
+                    .zIndex(200)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    // MARK: - Top Floating Glass Pill Bar
+
+    private func topFloatingNavBar(t: L10n) -> some View {
+        HStack(spacing: 10) {
+            Spacer().frame(width: 68)
+            Spacer(minLength: 4)
+
+            // Centered Floating Pill Switcher: Folders + Add + Settings Tab
+            HStack(spacing: 4) {
+                ForEach(store.config.folders) { folder in
+                    let isSelected = !state.isShowingSettings && store.selectedFolderID == folder.id
+                    let isHovered = state.hoveredFolderTabID == folder.id
+                    let canDelete = store.config.folders.count > 1
+                    let showClose = canDelete && (isSelected || isHovered)
+                    let badge = store.dockBadgeSummary(for: folder.id)
+
+                    HStack(spacing: 5) {
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                state.isShowingSettings = false
+                                store.selectedFolderID = folder.id
+                                store.refreshNow()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(folder.name)
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                if let badge = badge {
+                                    Text(badge)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if showClose {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    state.pendingDeleteFolder = folder
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundColor(.secondary)
+                                    .frame(width: 16, height: 16)
+                                    .background(Circle().fill(Color.primary.opacity(0.09)))
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(t.deleteFolder)
+                        }
+                    }
+                    .padding(.leading, 13)
+                    .padding(.trailing, showClose ? 8 : 13)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(isSelected ? Color.white.opacity(0.90) : (isHovered ? Color.white.opacity(0.35) : Color.clear))
+                            .shadow(color: isSelected ? Color.black.opacity(0.08) : Color.clear, radius: 4, y: 1)
+                    )
+                    .foregroundColor(isSelected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary.opacity(0.74))
+                    .onHover { hovering in
+                        state.hoveredFolderTabID = hovering ? folder.id : (state.hoveredFolderTabID == folder.id ? nil : state.hoveredFolderTabID)
+                    }
+                    .contextMenu {
+                        if canDelete {
+                            Button(t.deleteFolder, role: .destructive) {
+                                state.pendingDeleteFolder = folder
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    let count = store.config.folders.count + 1
+                    let presets: [(String, FolderGlassTheme, String)] = [
+                        (t.presetDevFolder, .obsidian, "hammer.fill"),
+                        (t.presetAIFolder, .violet, "sparkles"),
+                        (t.presetWorkFolder, .emerald, "briefcase.fill"),
+                        ("\(t.presetCommonFolder) \(count)", .frost, "folder.fill")
+                    ]
+                    let picked = presets[min(max(0, count - 2), presets.count - 1)]
+                    state.isShowingSettings = false
+                    _ = store.createFolder(name: picked.0, theme: picked.1, symbol: picked.2)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .bold))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.primary.opacity(0.07)))
+                }
+                .buttonStyle(.plain)
+                .help(t.newFolder)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 1, height: 15)
+                    .padding(.horizontal, 4)
+
+                // Dedicated Appearance & Settings Tab (prevents banner layout jumps!)
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        state.isShowingSettings = true
+                        state.isConfirmingFactoryReset = false
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(t.settingsTabTitle)
+                            .font(.system(size: 12, weight: state.isShowingSettings ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                        if !store.isAccessibilityGranted {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(state.isShowingSettings ? Color.white.opacity(0.90) : Color.clear)
+                            .shadow(color: state.isShowingSettings ? Color.black.opacity(0.08) : Color.clear, radius: 4, y: 1)
+                    )
+                    .foregroundColor(state.isShowingSettings ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary.opacity(0.74))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(4)
+            .background(
+                Capsule()
+                    .fill(Color.primary.opacity(0.07))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+            )
+
+            Spacer(minLength: 4)
+
+            LiquidLanguagePicker(store: store, state: state.languageMenuState)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Settings & Appearance & Reset Workspace
+
+    private func settingsWorkspace(t: L10n) -> some View {
+        VStack(spacing: 12) {
+            // Card 1: Dock & Popover Appearance (Clean 3x2 Tint Grid + 5-100% Opacity + 32-68px Size)
+            VStack(alignment: .leading, spacing: 14) {
+                Text(t.dockAppearanceTitle)
+                    .font(.system(size: 13.5, weight: .bold))
+
+                // Symmetric 3x2 Surface Tint Grid (zero orphan items)
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10)
+                    ],
+                    spacing: 8
+                ) {
+                    ForEach(DockSurfaceTint.allCases) { tint in
+                        let selected = store.config.dockSurfaceTint == tint
+                        Button {
+                            store.setDockSurfaceTint(tint)
+                        } label: {
+                            HStack(spacing: 9) {
+                                Circle()
+                                    .fill(Color(tint.baseColor))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(
+                                        Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5)
+                                    )
+                                Text(t.dockTintName(tint))
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(.accentColor)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selected ? Color.white.opacity(0.86) : Color.primary.opacity(0.04))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.30), lineWidth: selected ? 1.5 : 1)
+                                    )
+                            )
+                            .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Divider().opacity(0.28)
+
+                // Opacity (5-100%) + Icon Size (32-68px) aligned on one spacious row
+                HStack(spacing: 14) {
+                    HStack(spacing: 8) {
+                        LiquidSizeStepper(
+                            label: t.opacityLabel,
+                            value: round(store.config.dockBackgroundOpacity * 100),
+                            minVal: 5,
+                            maxVal: 100,
+                            step: 5,
+                            unit: "%",
+                            onChange: { store.setDockBackgroundOpacity($0 / 100.0) }
+                        )
+
+                        HStack(spacing: 4) {
+                            ForEach([15, 45, 75, 100], id: \.self) { pct in
+                                let active = abs(Int(round(store.config.dockBackgroundOpacity * 100)) - pct) <= 2
+                                Button("\(pct)%") {
+                                    store.setDockBackgroundOpacity(Double(pct) / 100.0)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                                )
+                                .foregroundColor(active ? .accentColor : .secondary)
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    LiquidSizeStepper(
+                        label: t.iconSizeLabel,
+                        value: store.config.dockIconSize,
+                        minVal: 32,
+                        maxVal: 68,
+                        step: 2,
+                        unit: "px",
+                        onChange: { store.setDockIconSize($0) }
+                    )
+                }
+
+                Divider().opacity(0.22)
+
+                // Dedicated Draggable Icon Spacing Row (default 0px matching native macOS Dock's tight .icns margin spacing)
+                HStack(spacing: 12) {
+                    Text(t.iconSpacingLabel)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+
+                    LiquidSmoothSlider(
+                        value: store.config.dockIconSpacing,
+                        minVal: 0,
+                        maxVal: 16,
+                        step: 1,
+                        onChange: { store.setDockIconSpacing($0) }
+                    )
+
+                    Text("\(Int(round(store.config.dockIconSpacing)))px")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .frame(width: 34, alignment: .trailing)
+
+                    Button(t.nativeDefaultLabel) {
+                        store.setDockIconSpacing(0)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: abs(store.config.dockIconSpacing) < 0.5 ? .semibold : .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule().fill(
+                            abs(store.config.dockIconSpacing) < 0.5
+                                ? Color.accentColor.opacity(0.18)
+                                : Color.primary.opacity(0.05)
+                        )
+                    )
+                    .foregroundColor(abs(store.config.dockIconSpacing) < 0.5 ? .accentColor : .secondary)
+                }
+            }
+            .padding(16)
+            .background(glassCardBackground)
+
+            // Card 2: Dock Takeover, Accessibility Permission & Startup
+            VStack(alignment: .leading, spacing: 12) {
+                Text(t.dockBehaviorTitle)
+                    .font(.system(size: 13.5, weight: .bold))
+
+                HStack(spacing: 12) {
+                    Image(systemName: store.config.takeoverNativeDock ? "dock.rectangle" : "shield.lefthalf.filled")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(store.config.takeoverNativeDock ? .accentColor : .green)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill((store.config.takeoverNativeDock ? Color.accentColor : Color.green).opacity(0.14)))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.config.takeoverNativeDock ? t.dockTakeoverModeTitle : t.dockPreviewModeTitle)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(store.config.takeoverNativeDock ? t.takeoverActiveHint : t.previewSafetyHint)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 10)
+
+                    Button {
+                        store.setTakeoverNativeDock(!store.config.takeoverNativeDock)
+                    } label: {
+                        Text(store.config.takeoverNativeDock ? t.restoreNativeDockBtn : t.enableTakeoverBtn)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundColor(store.config.takeoverNativeDock ? .primary : .white)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
+                            .background(Capsule().fill(store.config.takeoverNativeDock ? Color.white.opacity(0.85) : Color.accentColor))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider().opacity(0.28)
+
+                HStack(spacing: 12) {
+                    Image(systemName: store.isAccessibilityGranted ? "checkmark.shield.fill" : "hand.raised.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(store.isAccessibilityGranted ? .green : .orange)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill((store.isAccessibilityGranted ? Color.green : Color.orange).opacity(0.14)))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.isAccessibilityGranted ? t.accessGranted : t.accessMissing)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        if !store.isAccessibilityGranted {
+                            Text(t.accessUpdateHint)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    Spacer(minLength: 10)
+
+                    if !store.isAccessibilityGranted {
+                        Button {
+                            store.requestAccessibilityPermission()
+                        } label: {
+                            Text(t.openSettings)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6.5)
+                                .background(Capsule().fill(Color.orange))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Divider().opacity(0.28)
+
+                HStack(spacing: 10) {
+                    LiquidTogglePill(
+                        title: t.launchAtLogin,
+                        isOn: store.launchAtLogin,
+                        onToggle: { store.setLaunchAtLogin($0) }
+                    )
+
+                    if let folder = store.activeFolder {
+                        LiquidTogglePill(
+                            title: t.bounceToggle,
+                            isOn: folder.bounceOnNewBadge,
+                            onToggle: { newVal in
+                                var updated = folder
+                                updated.bounceOnNewBadge = newVal
+                                store.updateFolder(updated)
+                            }
+                        )
+                    }
+                    Spacer()
+                }
+            }
+            .padding(16)
+            .background(glassCardBackground)
+
+            // Card 3: Reset & Recovery Center
+            HStack(spacing: 10) {
+                Text(t.resetSectionTitle)
+                    .font(.system(size: 13, weight: .bold))
+                    .padding(.trailing, 6)
+
+                Button {
+                    store.resetAppearanceDefaults()
+                } label: {
+                    Text(t.resetAppearanceBtn)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6.5)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(0.06))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if state.isConfirmingFactoryReset {
+                    HStack(spacing: 8) {
+                        Button(t.cancelBtn) {
+                            state.isConfirmingFactoryReset = false
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+
+                        Button {
+                            state.isConfirmingFactoryReset = false
+                            state.isShowingSettings = false
+                            store.factoryResetAll()
+                            onFactoryResetDone()
+                        } label: {
+                            Text(t.factoryResetConfirmBtn)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6.5)
+                                .background(Capsule().fill(Color.red))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    Button {
+                        state.isConfirmingFactoryReset = true
+                    } label: {
+                        Text(t.factoryResetBtn)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundColor(.red)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.red.opacity(0.10))
+                                    .overlay(Capsule().strokeBorder(Color.red.opacity(0.25), lineWidth: 1))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(glassCardBackground)
+        }
+    }
+
+    // MARK: - Hero Cover Stage (Stable Layout, Zero Jitter)
+
+    private func heroCoverStage(folder: FolderGroupConfig, t: L10n) -> some View {
+        let apps = store.trackedApps(for: folder.id)
+
+        return HStack(alignment: .center, spacing: 20) {
+            ZStack(alignment: .topTrailing) {
+                Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
+                    .resizable()
+                    .frame(width: 88, height: 88)
+                    .shadow(color: .black.opacity(0.20), radius: 14, y: 7)
+
+                if let badge = store.dockBadgeSummary(for: folder.id) {
+                    Text(badge)
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 22, minHeight: 22)
+                        .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                        .shadow(color: .red.opacity(0.4), radius: 4, y: 2)
+                        .offset(x: 4, y: -4)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    TextField(t.folderNamePlaceholder, text: binding(for: folder, keyPath: \.name))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 20, weight: .bold))
+                        .frame(width: 150)
+
+                    HStack(spacing: 2) {
+                        ForEach(FolderCoverStyle.allCases) { style in
+                            let active = folder.coverStyle == style
+                            Button {
+                                var updated = folder
+                                updated.coverStyle = style
+                                store.updateFolder(updated)
+                            } label: {
+                                Text(t.coverStyle(style))
+                                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4.5)
+                                    .background(Capsule().fill(active ? Color.white.opacity(0.88) : Color.clear))
+                                    .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .fixedSize()
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(FolderGlassTheme.allCases) { theme in
+                        let colors = theme.gradientColors
+                        Button {
+                            var updated = folder
+                            updated.glassTheme = theme
+                            store.updateFolder(updated)
+                        } label: {
+                            Circle()
+                                .fill(LinearGradient(colors: [Color(colors.top), Color(colors.bottom)], startPoint: .top, endPoint: .bottom))
+                                .frame(width: 20, height: 20)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        folder.glassTheme == theme ? Color.accentColor : Color.white.opacity(0.60),
+                                        lineWidth: folder.glassTheme == theme ? 2.5 : 1.2
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(t.glassTheme(theme))
+                    }
+                }
+
+                if folder.coverStyle == .symbol {
+                    HStack(spacing: 6) {
+                        ForEach(DockTileRenderer.suggestedSymbols, id: \.name) { item in
+                            Button {
+                                var updated = folder
+                                updated.symbolName = item.name
+                                store.updateFolder(updated)
+                            } label: {
+                                Image(systemName: item.name)
+                                    .font(.system(size: 11))
+                                    .frame(width: 24, height: 24)
+                                    .background(
+                                        Circle().fill(folder.symbolName == item.name ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 8) {
+                    Button {
+                        onPreviewFolder()
+                    } label: {
+                        Text(t.previewPopover)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(Color.white.opacity(0.84))
+                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
+                            )
+                            .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.simulateIncomingMessage(forFolderID: folder.id)
+                    } label: {
+                        Image(systemName: "bell.badge")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.primary.opacity(0.82))
+                            .frame(width: 32, height: 30)
+                            .background(
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.07))
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(t.simulateMsg)
+                }
+
+                Text(t.hiddenInFolderBadge)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(18)
+        .background(glassCardBackground)
+    }
+
+    // MARK: - Airy Glass App Shelf
+
+    private func glassAppShelf(folder: FolderGroupConfig, t: L10n) -> some View {
+        let apps = store.trackedApps(for: folder.id)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Text(t.appsSectionTitle(apps.count))
+                    .font(.system(size: 13, weight: .semibold))
+
+                Spacer()
+
+                HStack(spacing: 2) {
+                    ForEach([3, 4], id: \.self) { cols in
+                        let active = folder.gridColumns == cols
+                        Button {
+                            var updated = folder
+                            updated.gridColumns = cols
+                            store.updateFolder(updated)
+                        } label: {
+                            Text(cols == 3 ? t.columns3 : t.columns4)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(active ? Color.white.opacity(0.85) : Color.clear))
+                                .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+
+                Button {
+                    if !state.isAddingApp {
+                        state.refreshInstalledApps()
+                        state.searchText = ""
+                    }
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+                        state.isAddingApp.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: state.isAddingApp ? "checkmark" : "plus")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(state.isAddingApp ? t.doneAdding : t.addApp)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                    .foregroundColor(.accentColor)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if apps.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 26))
+                        .foregroundColor(.secondary)
+                    Text(t.emptyFolderTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 26)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
+                    ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
+                        let hovered = state.hoveredAppID == app.bundleIdentifier
+                        VStack(spacing: 6) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+                                    .scaleEffect(hovered ? 1.06 : 1.0)
+                                    .animation(.spring(response: 0.2, dampingFraction: 0.72), value: hovered)
+
+                                if hovered {
+                                    Button {
+                                        store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folder.id)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 15))
+                                            .foregroundColor(.secondary)
+                                            .background(Circle().fill(Color.white).padding(2))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .offset(x: 6, y: -6)
+                                } else if let badge = app.displayBadgeText {
+                                    Text(badge)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, badge.count > 1 ? 5 : 0)
+                                        .frame(minWidth: 18, minHeight: 18)
+                                        .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                                        .offset(x: 6, y: -5)
+                                }
+                            }
+
+                            HStack(spacing: 4) {
+                                if app.isRunning {
+                                    Circle().fill(Color.green).frame(width: 5, height: 5)
+                                }
+                                Text(app.name)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                            }
+
+                            Text(index < 4 ? t.coverSlot(index + 1) : t.gridSlot)
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(hovered ? Color.white.opacity(0.28) : Color.primary.opacity(0.035))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(hovered ? Color.white.opacity(0.55) : Color.clear, lineWidth: 1)
+                                )
+                        )
+                        .onHover { isIn in
+                            state.hoveredAppID = isIn ? app.bundleIdentifier : nil
+                        }
+                        .onDrag {
+                            state.draggingBundleID = app.bundleIdentifier
+                            return NSItemProvider(object: app.bundleIdentifier as NSString)
+                        }
+                        .onDrop(
+                            of: [UTType.plainText],
+                            delegate: StudioAppDropDelegate(
+                                targetBundleID: app.bundleIdentifier,
+                                state: state,
+                                onReorder: { src, dst in
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                        store.reorderApp(sourceBundleID: src, targetBundleID: dst, inFolderID: folder.id)
+                                    }
+                                }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(glassCardBackground)
+    }
+
+    // MARK: - Add App Drawer
+
+    private func addAppGlassDrawer(folder: FolderGroupConfig, t: L10n) -> some View {
+        let existingIDs = Set(folder.apps.map { $0.bundleIdentifier })
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                ForEach(AppCategoryFilter.allCases) { cat in
+                    let active = state.selectedCategory == cat
+                    Button {
+                        state.selectedCategory = cat
+                    } label: {
+                        Text(t.category(cat))
+                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(active ? Color.accentColor : Color.primary.opacity(0.06)))
+                            .foregroundColor(active ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                    TextField(t.searchAppsPlaceholder, text: $state.searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .frame(width: 190)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 8)], spacing: 8) {
+                ForEach(state.filteredInstalledApps) { app in
+                    let added = existingIDs.contains(app.bundleIdentifier)
+                    HStack(spacing: 8) {
+                        Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
+                            .resizable()
+                            .frame(width: 24, height: 24)
+                        Text(app.name)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            if added {
+                                store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folder.id)
+                            } else {
+                                store.addApp(app, toFolderID: folder.id)
+                            }
+                        } label: {
+                            Text(added ? t.removeBtn : t.addBtn)
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(added ? Color.red.opacity(0.14) : Color.accentColor.opacity(0.14)))
+                                .foregroundColor(added ? .red : .accentColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                }
+            }
+        }
+        .padding(16)
+        .background(glassCardBackground)
+    }
+
+    // MARK: - Pinned Compact Bottom Bar (Always Fully Visible)
+
+    private func bottomStatusBar(t: L10n) -> some View {
+        let active = store.config.takeoverNativeDock
+
+        return HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(active ? Color.accentColor : Color.green)
+                    .frame(width: 7, height: 7)
+                Text(active ? t.dockTakeoverModeTitle : t.dockPreviewModeTitle)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+
+            if !store.isAccessibilityGranted {
+                Button {
+                    state.isShowingSettings = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle().fill(Color.orange).frame(width: 6, height: 6)
+                        Text(t.openSettings)
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundColor(.orange)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(Color.orange.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
+
+            // Grouped action cluster on the right
+            HStack(spacing: 8) {
+                Button {
+                    store.setTakeoverNativeDock(!active)
+                } label: {
+                    Text(active ? t.restoreNativeDockBtn : t.enableTakeoverBtn)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(active ? Color.white.opacity(0.86) : Color.accentColor)
+                                .overlay(Capsule().strokeBorder(active ? Color.white : Color.clear, lineWidth: 1))
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onQuitDockNest()
+                } label: {
+                    Text(t.quitDockNest)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(0.05))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
+        .background(Color.primary.opacity(0.035))
+        .overlay(Rectangle().fill(Color.white.opacity(0.30)).frame(height: 1), alignment: .top)
+    }
+
+    // MARK: - Helpers
+
+    private var glassCardBackground: some View {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .fill(Color.primary.opacity(0.045))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.38), lineWidth: 1)
+            )
+    }
+
+    private func toastGlassBanner(message: String, t: L10n) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundColor(.accentColor)
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+            Spacer()
+            Button(t.closeBtn) {
+                store.lastActionMessage = nil
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+    }
+
+    private func deleteConfirmationOverlay(folder: FolderGroupConfig, t: L10n) -> some View {
+        ZStack {
+            Color.black.opacity(0.24)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        state.pendingDeleteFolder = nil
+                    }
+                }
+
+            VStack(spacing: 14) {
+                Image(systemName: "trash.circle.fill")
+                    .font(.system(size: 36))
+                    .foregroundColor(.red)
+
+                Text(t.deleteFolderConfirmTitle(folder.name))
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
+
+                Text(t.deleteFolderConfirmMessage)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Color(red: 0.30, green: 0.35, blue: 0.43))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 10) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            state.pendingDeleteFolder = nil
+                        }
+                    } label: {
+                        Text(t.cancelBtn)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(Color(red: 0.15, green: 0.19, blue: 0.26))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8.5)
+                            .background(Capsule().fill(Color.black.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            store.deleteFolder(id: folder.id)
+                            state.pendingDeleteFolder = nil
+                        }
+                    } label: {
+                        Text(t.confirmDeleteBtn)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8.5)
+                            .background(Capsule().fill(Color.red))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+            .padding(22)
+            .frame(width: 320)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color.white.opacity(0.94))
+                    .shadow(color: Color.black.opacity(0.22), radius: 28, y: 12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.white, lineWidth: 1.2)
+                    )
+            )
+        }
+    }
+
+    private func binding<T>(for folder: FolderGroupConfig, keyPath: WritableKeyPath<FolderGroupConfig, T>) -> Binding<T> {
+        Binding(
+            get: { folder[keyPath: keyPath] },
+            set: { newValue in
+                var updated = folder
+                updated[keyPath: keyPath] = newValue
+                store.updateFolder(updated)
+            }
+        )
+    }
+}
+
+private struct StudioAppDropDelegate: DropDelegate {
+    let targetBundleID: String
+    let state: StudioUIState
+    let onReorder: (String, String) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let src = state.draggingBundleID, src != targetBundleID else { return }
+        onReorder(src, targetBundleID)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        state.draggingBundleID = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+}
