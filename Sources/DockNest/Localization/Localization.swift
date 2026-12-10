@@ -119,7 +119,16 @@ struct L10n {
     var removeFromDock: String { pick("移出程序坞", "Remove from Dock", "Dock から削除", "Dock에서 제거") }
     var unpinApps: String { pick("取消原应用常驻", "Unpin Source Apps", "元アプリの固定解除", "원본 앱 Dock 고정 해제") }
     var previewPopover: String { pick("预览弹窗", "Preview", "プレビュー", "미리보기") }
-    var simulateMsg: String { pick("模拟消息", "Simulate", "テスト通知", "알림 테스트") }
+    var previewPopoverTooltip: String {
+        pick("在底部程序坞上方弹出该文件夹预览", "Preview this folder popover above the Dock", "Dock 上にこのフォルダのポップオーバーを表示", "Dock 위에 이 폴더의 팝오버 미리보기")
+    }
+    var simulateMsg: String { pick("模拟红点", "Test Badge", "通知テスト", "배지 테스트") }
+    var simulateMsgTooltip: String {
+        pick("随机给一个应用加未读红点，测试封面和跳动效果", "Add a test unread badge to preview cover dots & bounce", "テスト未読バッジを付けてカバー赤点とバウンスを確認", "테스트 미확인 배지를 추가해 커버 점과 바운스를 확인")
+    }
+    var reorderAppsTooltip: String {
+        pick("编辑顺序或移除文件夹内应用", "Reorder or remove apps in this folder", "アプリの並び替え・削除", "폴더 내 앱 순서 변경 또는 제거")
+    }
     var addApp: String { pick("添加应用", "Add Apps", "アプリ追加", "앱 추가") }
     var doneAdding: String { pick("完成添加", "Done", "完了", "완료") }
     var searchAppsPlaceholder: String { pick("搜索中 / 英文应用名...", "Search installed apps...", "アプリ名で検索...", "설치된 앱 검색...") }
@@ -134,6 +143,22 @@ struct L10n {
     }
     var columns3: String { pick("3 列", "3 Col", "3 列", "3열") }
     var columns4: String { pick("4 列", "4 Col", "4 列", "4열") }
+    var popoverStyleLabel: String { pick("弹窗样式", "Popover Style", "ポップオーバー", "팝오버 스타일") }
+    var popoverStyleTooltip: String {
+        pick("切换点击程序坞文件夹后弹出的展示样式", "Switch popup layout when clicking this Dock folder", "Dock フォルダクリック時の表示スタイルを切替", "Dock 폴더 클릭 시 팝오버 레이아웃 전환")
+    }
+    func popoverStyle(_ style: FolderPopoverStyle) -> String {
+        switch style {
+        case .compactGrid: return pick("自适应宫格", "Smart Grid", "スマート格子", "스마트 그리드")
+        case .horizontalCapsule: return pick("横向胶囊", "Capsule", "横カプセル", "가로 캡슐")
+        }
+    }
+    func popoverAppCount(_ count: Int) -> String {
+        pick("\(count) 个应用", "\(count) apps", "\(count) 件", "앱 \(count)개")
+    }
+    func popoverUnreadCount(_ summary: String) -> String {
+        pick("\(summary) 条未读", "\(summary) unread", "\(summary) 件未読", "\(summary)개 미확인")
+    }
     var emptyFolderTitle: String { pick("文件夹还是空的", "Folder is empty", "フォルダは空です", "폴더가 비어 있습니다") }
     var emptyFolderAction: String { pick("打开工作台添加应用", "Open Studio to Add Apps", "Studio でアプリを追加", "Studio에서 앱 추가") }
     var pinnedInDockBadge: String { pick("当前在程序坞", "In Dock", "Dock 固定中", "Dock에 고정됨") }
@@ -152,6 +177,7 @@ struct L10n {
         pick("已选择 \(count) 个应用", "\(count) selected", "\(count) 件選択中", "\(count)개 선택됨")
     }
     var finishOnboarding: String { pick("创建并开始使用", "Create & Launch", "作成して開始", "생성하고 시작하기") }
+    var skipOnboarding: String { pick("跳过引导", "Skip", "スキップ", "건너뛰기") }
 
     // Popover & Dock Menu
     var demoBanner: String { pick("演示模式：点击应用可消除模拟红点", "Demo Mode: Click any app to clear badge", "デモ中：クリックでテスト通知を消去", "데모 모드: 앱 클릭 시 테스트 배지 제거") }
@@ -198,7 +224,8 @@ struct L10n {
 
     // Settings Tab & Appearance & Reset
     var settingsTabTitle: String { pick("外观与设置", "Settings", "外観と設定", "외관 및 설정") }
-    var dockAppearanceTitle: String { pick("程序坞与弹窗外观", "Dock & Popover Appearance", "Dock とポップオーバー外観", "Dock 및 팝오버 외관") }
+    var dockAppearanceTitle: String { pick("底部程序坞外观", "Dock Bar Appearance", "Dock バー外観", "하단 Dock 외관") }
+    var popoverAppearanceTitle: String { pick("文件夹弹窗外观", "Folder Popover Appearance", "フォルダポップオーバー外観", "폴더 팝오버 외관") }
     var backgroundTintLabel: String { pick("背景色调", "Surface Tint", "背景トーン", "배경 톤") }
     var opacityLabel: String { pick("背景透明度", "Opacity", "不透明度", "불투명도") }
     var iconSpacingLabel: String { pick("图标间距", "Icon Spacing", "アイコン間隔", "아이콘 간격") }
@@ -234,6 +261,17 @@ struct L10n {
         }
     }
 
+    func popoverTintName(_ tint: PopoverSurfaceTint) -> String {
+        switch tint {
+        case .followSystem: return pick("跟随系统", "Auto System", "システム連動", "시스템 자동")
+        case .clearLight: return pick("亮白冰晶", "Crystal White", "クリスタル白", "크리스탈 화이트")
+        case .frost: return pick("霜白磨砂", "Pure Frost", "フロスト", "퓨어 프로스트")
+        case .darkSmoke: return pick("深邃暗玻璃", "Dark Smoke", "ダークガラス", "다크 스모크")
+        case .ocean: return pick("深海湛蓝", "Deep Ocean", "ディープオーシャン", "딥 오션")
+        case .violet: return pick("暗夜紫雾", "Midnight Violet", "バイオレット", "미드나잇 바이올렛")
+        }
+    }
+
     // Feedback Toasts
     func toastUnpinned(_ count: Int) -> String {
         count == 0
@@ -248,5 +286,33 @@ struct L10n {
     }
     func toastRemovedFromDock(_ name: String) -> String {
         pick("已从程序坞移除「\(name)」", "Removed \"\(name)\" from Dock", "「\(name)」を Dock から削除しました", "\"\(name)\" 폴더를 Dock에서 제거했습니다")
+    }
+
+    // Recovery & Safety Notices
+    var dockTakeoverFailed: String {
+        pick("接管原生程序坞未完成，请重试", "Could not complete Dock takeover. Please retry.", "純正 Dock の非表示化に失敗しました。再試行してください。", "기본 Dock 전환에 실패했습니다. 다시 시도해 주세요.")
+    }
+    var dockRestoreFailed: String {
+        pick("恢复原生程序坞失败，已保留原设置备份以便重试", "Native Dock restore failed; original backup preserved for retry.", "純正 Dock の復元に失敗しました。再試行のためバックアップを保持しています。", "기본 Dock 복원에 실패했습니다. 재시도를 위해 원본 백업을 유지합니다.")
+    }
+    var corruptedConfigTitle: String {
+        pick("配置文件损坏，已保留原文件未覆盖", "Config File Corrupted (Original Preserved)", "設定ファイルが破損しています（元ファイルを保持）", "설정 파일이 손상되었습니다 (원본 파일 유지됨)")
+    }
+    var corruptedConfigMessage: String {
+        pick(
+            "为防止历史分类丢失，DockNest 未改写原 config.json。你可以先在访达查看或手动修复，也可以点击右侧备份原件并初始化默认配置。",
+            "To protect your folders, DockNest left your original config.json untouched. Reveal it in Finder to inspect/repair, or click Backup & Reset.",
+            "フォルダ消失を防ぐため、元の config.json は上書きしていません。Finder で確認するか、バックアップして初期化してください。",
+            "폴더 유실을 막기 위해 원본 config.json을 덮어쓰지 않았습니다. Finder에서 확인하거나 백업 후 초기화할 수 있습니다."
+        )
+    }
+    var revealConfigInFinder: String {
+        pick("在访达中查看", "Reveal in Finder", "Finder で表示", "Finder에서 보기")
+    }
+    var backupAndResetConfig: String {
+        pick("备份原件并恢复默认", "Backup & Reset", "バックアップして初期化", "백업 후 초기화")
+    }
+    var corruptedConfigRecovered: String {
+        pick("已备份损坏配置文件并恢复默认配置", "Backed up corrupted config and restored defaults", "破損ファイルをバックアップして初期化しました", "손상된 설정을 백업하고 기본값으로 복원했습니다")
     }
 }
