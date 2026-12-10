@@ -26,9 +26,9 @@ enum AppCatalog {
     private static let devKeywords = ["xcode", "vscode", "visual studio", "intellij", "webstorm", "pycharm", "goland", "datagrip", "iterm", "warp", "terminal", "docker", "orbstack", "postman", "apifox", "dbx", "github", "sourcetree", "fork"]
     private static let productivityKeywords = ["notion", "obsidian", "wps", "word", "excel", "powerpoint", "pages", "numbers", "keynote", "notes", "备忘录", "calendar", "日历", "raycast", "alfred", "figma", "linear", "xmind"]
 
-    static func scanInstalledApps() -> [InstalledAppInfo] {
+    static func scanInstalledApps(searchRoots: [URL]? = nil) -> [InstalledAppInfo] {
         let pinnedPaths = DockPersistenceManager.pinnedAppPaths()
-        let searchRoots: [URL] = [
+        let roots: [URL] = searchRoots ?? [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true),
             URL(fileURLWithPath: "/System/Applications", isDirectory: true)
@@ -36,44 +36,33 @@ enum AppCatalog {
 
         var seenBundleIDs = Set<String>()
         var results: [InstalledAppInfo] = []
-        let fm = FileManager.default
 
-        for root in searchRoots {
-            guard let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else {
+        for url in collectAppBundleURLs(in: roots, maxDepth: 3) {
+            guard let bundle = Bundle(url: url),
+                  let bundleID = bundle.bundleIdentifier,
+                  !bundleID.isEmpty,
+                  !bundleID.hasPrefix("dev.docknest."),
+                  !bundleID.hasPrefix("dev.badgefolder."),
+                  !seenBundleIDs.contains(bundleID) else {
                 continue
             }
+            seenBundleIDs.insert(bundleID)
 
-            for url in items where url.pathExtension.lowercased() == "app" {
-                guard let bundle = Bundle(url: url),
-                      let bundleID = bundle.bundleIdentifier,
-                      !bundleID.isEmpty,
-                      !bundleID.hasPrefix("dev.docknest."),
-                      !bundleID.hasPrefix("dev.badgefolder."),
-                      !seenBundleIDs.contains(bundleID) else {
-                    continue
-                }
-                seenBundleIDs.insert(bundleID)
+            let rawFileName = url.deletingPathExtension().lastPathComponent
+            let displayName = localizedAppName(for: url, bundle: bundle, fallback: rawFileName)
+            let category = classify(bundleID: bundleID, name: displayName, rawFileName: rawFileName, bundle: bundle)
+            let normalizedPath = url.standardizedFileURL.path
 
-                let rawFileName = url.deletingPathExtension().lastPathComponent
-                let displayName = localizedAppName(for: url, bundle: bundle, fallback: rawFileName)
-                let category = classify(bundleID: bundleID, name: displayName, rawFileName: rawFileName, bundle: bundle)
-                let normalizedPath = url.standardizedFileURL.path
-
-                results.append(
-                    InstalledAppInfo(
-                        bundleIdentifier: bundleID,
-                        name: displayName,
-                        rawFileName: rawFileName,
-                        appPath: normalizedPath,
-                        category: category,
-                        isPinnedInDock: pinnedPaths.contains(normalizedPath)
-                    )
+            results.append(
+                InstalledAppInfo(
+                    bundleIdentifier: bundleID,
+                    name: displayName,
+                    rawFileName: rawFileName,
+                    appPath: normalizedPath,
+                    category: category,
+                    isPinnedInDock: pinnedPaths.contains(normalizedPath)
                 )
-            }
+            )
         }
 
         return results.sorted { lhs, rhs in
@@ -85,6 +74,53 @@ enum AppCatalog {
             }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+    }
+
+    /// Recursively discovers `.app` bundles under application roots (including subdirectories such as
+    /// `/System/Applications/Utilities`) while stopping immediately at `.app` package boundaries.
+    static func collectAppBundleURLs(in roots: [URL], maxDepth: Int = 3) -> [URL] {
+        let fm = FileManager.default
+        let skippedContainerExts: Set<String> = ["framework", "bundle", "xcframework", "plugin", "appex", "prefpane", "pkg"]
+        var visitedDirs = Set<String>()
+        var discovered: [URL] = []
+
+        func walk(_ dir: URL, depth: Int) {
+            let canonical = dir.resolvingSymlinksInPath().standardizedFileURL.path
+            guard visitedDirs.insert(canonical).inserted else { return }
+
+            guard let items = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return
+            }
+
+            for url in items {
+                let ext = url.pathExtension.lowercased()
+                if ext == "app" {
+                    discovered.append(url)
+                    // Never descend inside an `.app` bundle (avoids embedded helper apps / XPC services)
+                    continue
+                }
+
+                guard depth < maxDepth, !skippedContainerExts.contains(ext) else { continue }
+                guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]),
+                      values.isDirectory == true,
+                      values.isSymbolicLink != true,
+                      values.isPackage != true else {
+                    continue
+                }
+
+                walk(url, depth: depth + 1)
+            }
+        }
+
+        for root in roots {
+            walk(root, depth: 0)
+        }
+
+        return discovered
     }
 
     static func defaultSuggestedFolders(l10n: L10n) -> [FolderGroupConfig] {

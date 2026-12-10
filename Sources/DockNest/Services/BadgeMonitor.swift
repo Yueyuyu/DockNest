@@ -3,8 +3,31 @@ import ApplicationServices
 import Combine
 import Foundation
 
+struct DockBadgeSnapshot: Equatable, Sendable {
+    let byBundleID: [String: String]
+    let byTitle: [String: String]
+
+    static let empty = DockBadgeSnapshot(byBundleID: [:], byTitle: [:])
+}
+
+enum DockBadgeReadResult: Equatable, Sendable {
+    case success(DockBadgeSnapshot)
+    case failed
+}
+
+struct RunningAppInfo: Equatable, Sendable {
+    let bundleIdentifier: String
+    let bundleURL: URL?
+    let localizedName: String?
+}
+
 @MainActor
 final class DockNestStore: ObservableObject {
+    typealias TrustChecker = @Sendable () -> Bool
+    typealias BadgeReader = @Sendable () -> DockBadgeReadResult
+    typealias PinnedPathsReader = @Sendable () -> [String]
+    typealias RunningAppsProvider = @MainActor () -> [RunningAppInfo]
+
     @Published var config: DockNestAppConfig
     @Published var selectedFolderID: String?
     @Published var trackedAppsByFolder: [String: [TrackedApp]] = [:]
@@ -12,39 +35,94 @@ final class DockNestStore: ObservableObject {
     @Published var dockPinnedApps: [DockAppItem] = []
     @Published var dockRunningApps: [DockAppItem] = []
     @Published var isAccessibilityGranted: Bool = false
+    @Published var isBadgeReadDegraded: Bool = false
     @Published var isDemoMode: Bool = false
     @Published var launchAtLogin: Bool = LaunchAtLoginManager.isEnabled
     @Published var lastActionMessage: String?
+    @Published var corruptedConfigURL: URL?
     @Published var bouncingFolderID: String?
     @Published var isTransitioningTakeover: Bool = false
     var isDraggingDockItem: Bool = false
     /// Invoked by CustomDockController to coordinate zero-overlap fade/slide animations during Dock takeover & restore.
     var onTakeoverTransitionRequested: ((Bool) -> Void)?
 
+    private let configFileURL: URL
+    private let trustChecker: TrustChecker
+    private let badgeReader: BadgeReader
+    private let pinnedPathsReader: PinnedPathsReader
+    private let runningAppsProvider: RunningAppsProvider
+    private let suggestedFoldersProvider: (L10n) -> [FolderGroupConfig]
+
     private var demoCounts: [String: Int] = [:]
     private var previousTotalUnreadByFolder: [String: Int] = [:]
+    private var lastValidDockSnapshot: DockBadgeSnapshot = .empty
+    private var lastKnownPinnedPaths: [String] = []
+    private var seededDefaultFolderIDOnMissingConfig: String?
+    private var isConfigSaveLockedForCorruption: Bool = false
     private var hasPromptedAccessibilityInSession: Bool = false
+    private var isPollInFlight: Bool = false
+    private var pendingRefreshRequested: Bool = false
     private var timer: Timer?
+
+    private static let pollQueue = DispatchQueue(label: "dev.docknest.badgePolling", qos: .utility)
 
     var l10n: L10n { L10n(config.language) }
 
-    init() {
-        var loaded = Self.loadConfigFromDisk()
-        // Always start safely in preview mode unless takeover is actively persisted & wanted;
-        // if takeover was saved, sync with actual backup state.
-        if loaded.takeoverNativeDock && !NativeDockTakeoverManager.isTakeoverActive {
-            loaded.takeoverNativeDock = false
-        }
-        self.config = loaded
+    init(
+        configFileURL: URL = SharedPaths.configFileURL,
+        autoStartPolling: Bool = true,
+        trustChecker: @escaping TrustChecker = { AXIsProcessTrusted() },
+        badgeReader: @escaping BadgeReader = { DockNestStore.readDockBadges() },
+        pinnedPathsReader: @escaping PinnedPathsReader = { DockPersistenceManager.orderedPinnedAppPaths() },
+        runningAppsProvider: @escaping RunningAppsProvider = { DockNestStore.systemRunningApps() },
+        suggestedFoldersProvider: @escaping (L10n) -> [FolderGroupConfig] = { AppCatalog.defaultSuggestedFolders(l10n: $0) }
+    ) {
+        self.configFileURL = configFileURL
+        self.trustChecker = trustChecker
+        self.badgeReader = badgeReader
+        self.pinnedPathsReader = pinnedPathsReader
+        self.runningAppsProvider = runningAppsProvider
+        self.suggestedFoldersProvider = suggestedFoldersProvider
 
-        if config.folders.isEmpty {
-            config.folders = AppCatalog.defaultSuggestedFolders(l10n: L10n(config.language))
+        let loadResult = ConfigStorage.load(from: configFileURL)
+        switch loadResult {
+        case .missing:
+            var fresh = DockNestAppConfig.empty
+            let suggested = suggestedFoldersProvider(L10n(fresh.language))
+            fresh.folders = suggested
+            self.config = fresh
+            self.seededDefaultFolderIDOnMissingConfig = suggested.count == 1 ? suggested.first?.id : nil
+            self.selectedFolderID = fresh.folders.first?.id
             saveConfig()
+
+        case .loaded(var loaded, _):
+            if loaded.takeoverNativeDock && !NativeDockTakeoverManager.isTakeoverActive {
+                loaded.takeoverNativeDock = false
+            }
+            self.config = loaded
+            self.seededDefaultFolderIDOnMissingConfig = nil
+            self.selectedFolderID = loaded.folders.first?.id
+
+        case .corrupted(let originalURL, _):
+            // Preserve the corrupted file completely untouched on disk; block accidental saves until user recovers.
+            self.config = .empty
+            self.corruptedConfigURL = originalURL
+            self.isConfigSaveLockedForCorruption = true
+            self.seededDefaultFolderIDOnMissingConfig = nil
+            self.selectedFolderID = nil
         }
 
-        self.selectedFolderID = config.folders.first?.id
-        refreshNow()
-        startPolling()
+        rebuildDerivedState(
+            dockData: .empty,
+            nativePinnedPaths: lastKnownPinnedPaths,
+            runningApps: runningAppsProvider(),
+            allowBounce: false
+        )
+
+        if autoStartPolling {
+            refreshNow()
+            startPolling()
+        }
     }
 
     deinit {
@@ -87,7 +165,7 @@ final class DockNestStore: ObservableObject {
         return dockBadgeSummary(for: id)
     }
 
-    // MARK: - Single-Process Real-Time Polling Engine
+    // MARK: - Single-Process Background Serial Polling Engine
 
     func startPolling() {
         timer?.invalidate()
@@ -100,14 +178,94 @@ final class DockNestStore: ObservableObject {
     }
 
     func refreshNow() {
-        let trusted = AXIsProcessTrusted()
+        if isPollInFlight {
+            pendingRefreshRequested = true
+            return
+        }
+        isPollInFlight = true
+
+        let checkTrust = trustChecker
+        let readBadges = badgeReader
+        let readPinned = pinnedPathsReader
+
+        Self.pollQueue.async { [weak self] in
+            let trusted = checkTrust()
+            let badgeResult: DockBadgeReadResult = trusted ? readBadges() : .failed
+            let pinnedPaths = readPinned()
+
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.applyPollResult(
+                    trusted: trusted,
+                    badgeResult: badgeResult,
+                    nativePinnedPaths: pinnedPaths,
+                    runningApps: self.runningAppsProvider()
+                )
+                self.isPollInFlight = false
+                if self.pendingRefreshRequested {
+                    self.pendingRefreshRequested = false
+                    self.refreshNow()
+                }
+            }
+        }
+    }
+
+    /// Deterministic state update entry point (used both by background polling and isolated regression tests).
+    func applyPollResult(
+        trusted: Bool,
+        badgeResult: DockBadgeReadResult,
+        nativePinnedPaths: [String],
+        runningApps: [RunningAppInfo]
+    ) {
         if isAccessibilityGranted != trusted {
             isAccessibilityGranted = trusted
         }
 
-        let dockData = trusted ? Self.readDockBadges() : DockBadgeSnapshot(byBundleID: [:], byTitle: [:])
-        let runningApps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-        let runningBundleIDs = Set(runningApps.compactMap { $0.bundleIdentifier })
+        let effectiveSnapshot: DockBadgeSnapshot
+        if !trusted {
+            lastValidDockSnapshot = .empty
+            if isBadgeReadDegraded { isBadgeReadDegraded = false }
+            effectiveSnapshot = .empty
+        } else {
+            switch badgeResult {
+            case .success(let snapshot):
+                lastValidDockSnapshot = snapshot
+                if isBadgeReadDegraded { isBadgeReadDegraded = false }
+                effectiveSnapshot = snapshot
+            case .failed:
+                // Retain the last known valid badge snapshot on transient AX errors so
+                // unread counts never vanish or falsely bounce when Dock reconnects.
+                if !isBadgeReadDegraded { isBadgeReadDegraded = true }
+                effectiveSnapshot = lastValidDockSnapshot
+            }
+        }
+
+        lastKnownPinnedPaths = nativePinnedPaths
+        rebuildDerivedState(
+            dockData: effectiveSnapshot,
+            nativePinnedPaths: nativePinnedPaths,
+            runningApps: runningApps,
+            allowBounce: true
+        )
+    }
+
+    private func rebuildDerivedStateSync() {
+        let dockData = isAccessibilityGranted ? lastValidDockSnapshot : .empty
+        rebuildDerivedState(
+            dockData: dockData,
+            nativePinnedPaths: lastKnownPinnedPaths,
+            runningApps: runningAppsProvider(),
+            allowBounce: true
+        )
+    }
+
+    private func rebuildDerivedState(
+        dockData: DockBadgeSnapshot,
+        nativePinnedPaths: [String],
+        runningApps: [RunningAppInfo],
+        allowBounce: Bool
+    ) {
+        let runningBundleIDs = Set(runningApps.map { $0.bundleIdentifier })
 
         // 1. Update every folder's child apps + live unread counts
         var groupedBundleIDs = Set<String>()
@@ -141,20 +299,21 @@ final class DockNestStore: ObservableObject {
             }
             nextFolderMap[folder.id] = list
 
-            // Trigger gentle visual bounce animation on our Liquid Glass Dock when unread increases
+            // Trigger gentle visual bounce animation on our Liquid Glass Dock when unread genuinely increases
             let currentTotal = list.reduce(0) { $0 + $1.unreadCount } + (list.contains(where: { $0.hasUnreadDot }) ? 1 : 0)
             let prevTotal = previousTotalUnreadByFolder[folder.id] ?? currentTotal
-            if folder.bounceOnNewBadge && currentTotal > prevTotal {
+            if allowBounce && folder.bounceOnNewBadge && currentTotal > prevTotal {
                 triggerFolderBounce(folder.id)
             }
             previousTotalUnreadByFolder[folder.id] = currentTotal
         }
 
-        trackedAppsByFolder = nextFolderMap
+        if trackedAppsByFolder != nextFolderMap {
+            trackedAppsByFolder = nextFolderMap
+        }
 
         // 2. Build Liquid Glass Dock's pinned apps (read-only mirror of native Dock persistent-apps,
         //    automatically HIDING all apps that belong to any DockNest folder!)
-        let nativePinnedPaths = DockPersistenceManager.orderedPinnedAppPaths()
         var pinnedItems: [DockAppItem] = []
         var shownBundleIDs = Set<String>(["com.apple.finder"])
 
@@ -196,8 +355,8 @@ final class DockNestStore: ObservableObject {
         // 3. Build currently running unpinned apps (ALSO automatically HIDING all apps inside any DockNest folder!)
         var runningItems: [DockAppItem] = []
         for app in runningApps {
-            guard let bid = app.bundleIdentifier,
-                  !bid.isEmpty,
+            let bid = app.bundleIdentifier
+            guard !bid.isEmpty,
                   !bid.hasPrefix("dev.docknest."),
                   !bid.hasPrefix("dev.badgefolder."),
                   !groupedBundleIDs.contains(bid),
@@ -339,12 +498,26 @@ final class DockNestStore: ObservableObject {
             coordinator(enabled)
             return
         }
-        config.takeoverNativeDock = enabled
-        saveConfig()
         if enabled {
-            NativeDockTakeoverManager.enableTakeoverAsync {}
+            NativeDockTakeoverManager.enableTakeoverAsync { [weak self] ok in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive)
+                    if !ok {
+                        self.lastActionMessage = self.l10n.dockTakeoverFailed
+                    }
+                }
+            }
         } else {
-            NativeDockTakeoverManager.restoreNativeDockAsync {}
+            NativeDockTakeoverManager.restoreNativeDockAsync { [weak self] ok in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive)
+                    if !ok {
+                        self.lastActionMessage = self.l10n.dockRestoreFailed
+                    }
+                }
+            }
         }
     }
 
@@ -368,26 +541,84 @@ final class DockNestStore: ObservableObject {
         saveConfig()
     }
 
+    func setPopoverSurfaceTint(_ tint: PopoverSurfaceTint) {
+        config.popoverSurfaceTint = tint
+        saveConfig()
+    }
+
+    func setPopoverBackgroundOpacity(_ opacity: Double) {
+        config.popoverBackgroundOpacity = max(0.15, min(opacity, 1.0))
+        saveConfig()
+    }
+
     func resetAppearanceDefaults() {
         config.dockIconSize = 48
         config.dockIconSpacing = 0
         config.dockSurfaceTint = .darkSmoke
         config.dockBackgroundOpacity = 0.58
+        config.popoverSurfaceTint = .followSystem
+        config.popoverBackgroundOpacity = 0.88
         saveConfig()
         lastActionMessage = l10n.appearanceResetDone
     }
 
-    func factoryResetAll() {
-        NativeDockTakeoverManager.restoreNativeDock()
-        demoCounts.removeAll()
-        isDemoMode = false
-        let currentLang = config.language
+    func revealCorruptedConfigInFinder() {
+        guard let url = corruptedConfigURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @discardableResult
+    func recoverFromCorruptedConfig() -> URL? {
+        let fm = FileManager.default
+        var backupURL: URL?
+        if let brokenURL = corruptedConfigURL, fm.fileExists(atPath: brokenURL.path) {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let stamp = formatter.string(from: Date())
+            let candidate = brokenURL.deletingLastPathComponent()
+                .appendingPathComponent("config.corrupted-\(stamp).json")
+            try? fm.copyItem(at: brokenURL, to: candidate)
+            if fm.fileExists(atPath: candidate.path) {
+                backupURL = candidate
+            }
+        }
+
+        isConfigSaveLockedForCorruption = false
+        corruptedConfigURL = nil
+
         var fresh = DockNestAppConfig.empty
-        fresh.language = currentLang
-        fresh.folders = AppCatalog.defaultSuggestedFolders(l10n: L10n(currentLang))
+        fresh.language = config.language
+        let suggested = suggestedFoldersProvider(L10n(fresh.language))
+        fresh.folders = suggested
+        seededDefaultFolderIDOnMissingConfig = suggested.count == 1 ? suggested.first?.id : nil
         config = fresh
         selectedFolderID = fresh.folders.first?.id
         saveConfig()
+        rebuildDerivedStateSync()
+        lastActionMessage = l10n.corruptedConfigRecovered
+        return backupURL
+    }
+
+    func factoryResetAll() {
+        let restored = NativeDockTakeoverManager.restoreNativeDock()
+        demoCounts.removeAll()
+        isDemoMode = false
+        isConfigSaveLockedForCorruption = false
+        corruptedConfigURL = nil
+        let currentLang = config.language
+        var fresh = DockNestAppConfig.empty
+        fresh.language = currentLang
+        fresh.takeoverNativeDock = !restored && NativeDockTakeoverManager.isTakeoverActive
+        let suggested = suggestedFoldersProvider(L10n(currentLang))
+        fresh.folders = suggested
+        seededDefaultFolderIDOnMissingConfig = suggested.count == 1 ? suggested.first?.id : nil
+        config = fresh
+        selectedFolderID = fresh.folders.first?.id
+        saveConfig()
+        rebuildDerivedStateSync()
+        if !restored {
+            lastActionMessage = l10n.dockRestoreFailed
+        }
         refreshNow()
     }
 
@@ -396,7 +627,7 @@ final class DockNestStore: ObservableObject {
     func activateApp(bundleIdentifier: String, appPath: String) {
         if isDemoMode {
             demoCounts[bundleIdentifier] = 0
-            refreshNow()
+            rebuildDerivedStateSync()
         }
 
         let url = URL(fileURLWithPath: appPath)
@@ -442,23 +673,68 @@ final class DockNestStore: ObservableObject {
         saveConfig()
     }
 
-    func completeOnboarding(initialFolders: [FolderGroupConfig]) {
-        if !initialFolders.isEmpty {
-            config.folders = initialFolders
-            selectedFolderID = initialFolders.first?.id
-        }
+    func skipOnboarding() {
+        seededDefaultFolderIDOnMissingConfig = nil
         config.showCustomDock = true
         config.hasCompletedOnboarding = true
         saveConfig()
+        rebuildDerivedStateSync()
+    }
+
+    func completeOnboarding(initialFolders: [FolderGroupConfig]) {
+        if !initialFolders.isEmpty {
+            let isUntouchedFreshSeed = config.folders.isEmpty
+                || (config.folders.count == 1
+                    && seededDefaultFolderIDOnMissingConfig != nil
+                    && config.folders[0].id == seededDefaultFolderIDOnMissingConfig)
+
+            if isUntouchedFreshSeed {
+                config.folders = initialFolders
+                selectedFolderID = initialFolders.first?.id
+            } else {
+                // Preserve every existing user-created or pre-loaded folder instead of overwriting config.folders
+                for incoming in initialFolders {
+                    if let idx = config.folders.firstIndex(where: { $0.id == incoming.id }) {
+                        config.folders[idx] = incoming
+                    } else {
+                        let incomingName = incoming.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let incomingApps = incoming.apps.map { $0.bundleIdentifier }
+                        let isExactDuplicate = config.folders.contains { existing in
+                            existing.name.trimmingCharacters(in: .whitespacesAndNewlines) == incomingName
+                                && existing.apps.map { $0.bundleIdentifier } == incomingApps
+                        }
+                        if !isExactDuplicate {
+                            config.folders.append(incoming)
+                            if !config.dockItemOrder.isEmpty {
+                                let folderKey = "folder:\(incoming.id)"
+                                if let lastFolderIdx = config.dockItemOrder.lastIndex(where: { $0.hasPrefix("folder:") }) {
+                                    config.dockItemOrder.insert(folderKey, at: lastFolderIdx + 1)
+                                } else {
+                                    config.dockItemOrder.insert(folderKey, at: 0)
+                                }
+                            }
+                        }
+                    }
+                }
+                if selectedFolderID == nil || !config.folders.contains(where: { $0.id == selectedFolderID }) {
+                    selectedFolderID = config.folders.first?.id
+                }
+            }
+        }
+        seededDefaultFolderIDOnMissingConfig = nil
+        config.showCustomDock = true
+        config.hasCompletedOnboarding = true
+        saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
     func createFolder(name: String, theme: FolderGlassTheme = .frost, symbol: String = "folder.fill") -> FolderGroupConfig {
+        seededDefaultFolderIDOnMissingConfig = nil
         let folder = FolderGroupConfig.makeDefault(name: name, theme: theme, symbolName: symbol, apps: [])
         config.folders.append(folder)
         if !config.dockItemOrder.isEmpty {
             let folderKey = "folder:\(folder.id)"
-            // Insert right after the last existing folder in dockItemOrder
             if let lastFolderIdx = config.dockItemOrder.lastIndex(where: { $0.hasPrefix("folder:") }) {
                 config.dockItemOrder.insert(folderKey, at: lastFolderIdx + 1)
             } else {
@@ -467,34 +743,41 @@ final class DockNestStore: ObservableObject {
         }
         selectedFolderID = folder.id
         saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
         return folder
     }
 
     func deleteFolder(id: String) {
+        seededDefaultFolderIDOnMissingConfig = nil
         config.folders.removeAll { $0.id == id }
         config.dockItemOrder.removeAll { $0 == "folder:\(id)" }
         if selectedFolderID == id {
             selectedFolderID = config.folders.first?.id
         }
         saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
     func updateFolder(_ updated: FolderGroupConfig) {
+        seededDefaultFolderIDOnMissingConfig = nil
         guard let idx = config.folders.firstIndex(where: { $0.id == updated.id }) else { return }
         config.folders[idx] = updated
         saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
     func addApp(bundleIdentifier: String, name: String, appPath: String, toFolderID folderID: String) {
+        seededDefaultFolderIDOnMissingConfig = nil
         guard let idx = config.folders.firstIndex(where: { $0.id == folderID }) else { return }
         guard !config.folders[idx].apps.contains(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
         config.folders[idx].apps.append(
             StoredAppEntry(bundleIdentifier: bundleIdentifier, name: name, appPath: appPath)
         )
         saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
@@ -503,14 +786,17 @@ final class DockNestStore: ObservableObject {
     }
 
     func removeApp(bundleIdentifier: String, fromFolderID folderID: String) {
+        seededDefaultFolderIDOnMissingConfig = nil
         guard let idx = config.folders.firstIndex(where: { $0.id == folderID }) else { return }
         config.folders[idx].apps.removeAll { $0.bundleIdentifier == bundleIdentifier }
         demoCounts.removeValue(forKey: bundleIdentifier)
         saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
     func reorderApp(sourceBundleID: String, targetBundleID: String, inFolderID folderID: String) {
+        seededDefaultFolderIDOnMissingConfig = nil
         guard sourceBundleID != targetBundleID,
               let idx = config.folders.firstIndex(where: { $0.id == folderID }),
               let fromIdx = config.folders[idx].apps.firstIndex(where: { $0.bundleIdentifier == sourceBundleID }),
@@ -520,6 +806,7 @@ final class DockNestStore: ObservableObject {
         let item = config.folders[idx].apps.remove(at: fromIdx)
         config.folders[idx].apps.insert(item, at: toIdx)
         saveConfig()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
@@ -533,16 +820,17 @@ final class DockNestStore: ObservableObject {
         let targetFolder = folderID.flatMap { id in config.folders.first(where: { $0.id == id }) } ?? activeFolder
         guard let folder = targetFolder, let chosen = folder.apps.randomElement() else { return }
         demoCounts[chosen.bundleIdentifier, default: 0] += Int.random(in: 1...3)
-        refreshNow()
+        rebuildDerivedStateSync()
     }
 
     func exitDemoMode() {
         isDemoMode = false
         demoCounts.removeAll()
+        rebuildDerivedStateSync()
         refreshNow()
     }
 
-    // MARK: - Persistence (Backward-compatible decoding)
+    // MARK: - Persistence
 
     func commitTakeoverState(_ enabled: Bool) {
         config.takeoverNativeDock = enabled
@@ -550,79 +838,56 @@ final class DockNestStore: ObservableObject {
     }
 
     private func saveConfig() {
+        guard !isConfigSaveLockedForCorruption else { return }
         do {
+            let dir = configFileURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(config)
-            try data.write(to: SharedPaths.configFileURL, options: .atomic)
+            try data.write(to: configFileURL, options: .atomic)
         } catch {
             // Ignore write errors
         }
     }
 
-    private struct LegacyCompatConfig: Decodable {
-        var hasCompletedOnboarding: Bool?
-        var showCustomDock: Bool?
-        var takeoverNativeDock: Bool?
-        var dockIconSize: Double?
-        var dockIconSpacing: Double?
-        var dockSurfaceTint: DockSurfaceTint?
-        var dockBackgroundOpacity: Double?
-        var pollIntervalSeconds: Double?
-        var language: AppLanguage?
-        var folders: [FolderGroupConfig]?
-        var dockItemOrder: [String]?
+    // MARK: - System Providers & Accessibility Dock Badge Reader
+
+    private static func systemRunningApps() -> [RunningAppInfo] {
+        NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app in
+                guard let bid = app.bundleIdentifier, !bid.isEmpty else { return nil }
+                return RunningAppInfo(
+                    bundleIdentifier: bid,
+                    bundleURL: app.bundleURL,
+                    localizedName: app.localizedName
+                )
+            }
     }
 
-    private static func loadConfigFromDisk() -> DockNestAppConfig {
-        guard let data = try? Data(contentsOf: SharedPaths.configFileURL) else {
-            return .empty
-        }
-        if let decoded = try? JSONDecoder().decode(DockNestAppConfig.self, from: data) {
-            return decoded
-        }
-        if let legacy = try? JSONDecoder().decode(LegacyCompatConfig.self, from: data) {
-            return DockNestAppConfig(
-                hasCompletedOnboarding: legacy.hasCompletedOnboarding ?? false,
-                showCustomDock: legacy.showCustomDock ?? true,
-                takeoverNativeDock: legacy.takeoverNativeDock ?? false,
-                dockIconSize: legacy.dockIconSize ?? 48,
-                dockIconSpacing: legacy.dockIconSpacing ?? 0,
-                dockSurfaceTint: legacy.dockSurfaceTint ?? .darkSmoke,
-                dockBackgroundOpacity: legacy.dockBackgroundOpacity ?? 0.58,
-                pollIntervalSeconds: legacy.pollIntervalSeconds ?? 1.5,
-                language: legacy.language ?? .system,
-                folders: legacy.folders ?? [],
-                dockItemOrder: legacy.dockItemOrder ?? []
-            )
-        }
-        return .empty
-    }
-
-    // MARK: - Accessibility Dock Badge Reader
-
-    private struct DockBadgeSnapshot {
-        let byBundleID: [String: String]
-        let byTitle: [String: String]
-    }
-
-    private static func readDockBadges() -> DockBadgeSnapshot {
+    nonisolated static func readDockBadges() -> DockBadgeReadResult {
         guard let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            return DockBadgeSnapshot(byBundleID: [:], byTitle: [:])
+            return .failed
         }
 
         let dockElement = AXUIElementCreateApplication(dockApp.processIdentifier)
-        guard let children = copyAttribute(dockElement, attribute: kAXChildrenAttribute as String) as? [AXUIElement] else {
-            return DockBadgeSnapshot(byBundleID: [:], byTitle: [:])
+        guard let children = copyAttribute(dockElement, attribute: kAXChildrenAttribute as String) as? [AXUIElement],
+              !children.isEmpty else {
+            return .failed
         }
 
         var byBundleID: [String: String] = [:]
         var byTitle: [String: String] = [:]
+        var readableListCount = 0
 
         for child in children {
-            guard let listItems = copyAttribute(child, attribute: kAXChildrenAttribute as String) as? [AXUIElement] else {
+            guard let listItems = copyAttribute(child, attribute: kAXChildrenAttribute as String) as? [AXUIElement],
+                  !listItems.isEmpty else {
                 continue
             }
+            readableListCount += 1
+
             for item in listItems {
                 guard let statusLabel = copyAttribute(item, attribute: "AXStatusLabel") as? String,
                       !statusLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -642,10 +907,14 @@ final class DockNestStore: ObservableObject {
             }
         }
 
-        return DockBadgeSnapshot(byBundleID: byBundleID, byTitle: byTitle)
+        guard readableListCount > 0 else {
+            return .failed
+        }
+
+        return .success(DockBadgeSnapshot(byBundleID: byBundleID, byTitle: byTitle))
     }
 
-    private static func copyAttribute(_ element: AXUIElement, attribute: String) -> AnyObject? {
+    nonisolated private static func copyAttribute(_ element: AXUIElement, attribute: String) -> AnyObject? {
         var value: AnyObject?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         return status == .success ? value : nil

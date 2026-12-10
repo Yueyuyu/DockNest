@@ -48,7 +48,9 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
     }
 
     func showStudioOrOnboarding() {
-        if !store.config.hasCompletedOnboarding {
+        if store.corruptedConfigURL != nil {
+            showStudio()
+        } else if !store.config.hasCompletedOnboarding {
             showOnboarding()
         } else {
             showStudio()

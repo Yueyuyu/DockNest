@@ -117,11 +117,17 @@ final class CustomDockController: NSObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self = self else { return }
-                self.store.commitTakeoverState(enable)
 
-                let finishReveal: @Sendable () -> Void = { [weak self] in
+                let finishReveal: @Sendable (Bool) -> Void = { [weak self] succeeded in
                     Task { @MainActor in
                         guard let self = self else { return }
+                        let actualTakeover = NativeDockTakeoverManager.isTakeoverActive
+                        self.store.commitTakeoverState(actualTakeover)
+                        if !succeeded {
+                            self.store.lastActionMessage = enable
+                                ? self.store.l10n.dockTakeoverFailed
+                                : self.store.l10n.dockRestoreFailed
+                        }
                         // Reposition strictly while invisible (zero visible frame jump!)
                         self.reposition(ignoreTransitionLock: true)
                         NSAnimationContext.runAnimationGroup({ ctx in

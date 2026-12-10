@@ -7,8 +7,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dockController: CustomDockController!
     private var panelController: FolderPanelController!
     private var studioController: StudioWindowController!
+    private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Handle SIGTERM gracefully (e.g. `pkill -TERM -x DockNest` during upgrades) so native Dock is restored cleanly.
+        signal(SIGTERM, SIG_IGN)
+        let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        termSource.setEventHandler { [weak self] in
+            self?.quitAndRestore()
+        }
+        termSource.resume()
+        self.sigtermSource = termSource
         // Enforce strict single-instance: terminate any lingering older DockNest process
         // so two custom Docks can NEVER stack on top of each other.
         let myPID = ProcessInfo.processInfo.processIdentifier
@@ -25,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panelController = FolderPanelController(
             store: store,
             onOpenStudio: { [weak self] in
-                self?.studioController.showStudio()
+                self?.studioController.showStudioOrOnboarding()
             }
         )
 
@@ -40,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             },
             onOpenStudio: { [weak self] in
-                self?.studioController.showStudio()
+                self?.studioController.showStudioOrOnboarding()
             },
             onQuitApp: { [weak self] in
                 self?.quitAndRestore()
