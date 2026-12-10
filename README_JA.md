@@ -26,7 +26,7 @@
 
 ## ダウンロード＆ビルド
 
-- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** から最新の `.dmg` をダウンロードして `/Applications` へドラッグし、初回起動前に `xattr -cr /Applications/DockNest.app` を実行してください。
+- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** から最新の `.dmg` をダウンロードし、旧版が起動中なら先に終了してから Finder で `/Applications` へドラッグし **「置き換える」** を選択してください。初回起動前に `xattr -cr /Applications/DockNest.app` を実行してください。
 
 ソースからビルドする場合：
 
@@ -39,6 +39,9 @@ chmod +x scripts/*.sh
 ./scripts/setup_dev_cert.sh
 
 ./scripts/build_app.sh
+pkill -TERM -x DockNest 2>/dev/null || true
+sleep 1
+rm -rf /Applications/DockNest.app
 cp -R dist/DockNest.app /Applications/DockNest.app
 open /Applications/DockNest.app
 ```

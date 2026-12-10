@@ -46,7 +46,7 @@ macOS 原生程序坞不支持像 iPhone 一样把微信、QQ、企业微信、�
 ### 方式一：直接下载安装包（Apple Silicon）
 
 1. 前往 **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 下载最新的 `.dmg` 安装包。
-2. 双击打开并将 `DockNest.app` 拖入 `/Applications`（应用程序）。
+2. 如已安装旧版，请先**退出正在运行的 DockNest**（会自动恢复原生程序坞）；双击打开 `.dmg` 并将 `DockNest.app` 拖入 `/Applications`（应用程序），访达弹窗时点击 **替换（Replace）**。
 3. 个人开源版暂未购买 Apple 付费公证证书，首次打开前请在终端执行一次即可：
    ```bash
    xattr -cr /Applications/DockNest.app
@@ -64,8 +64,13 @@ chmod +x scripts/*.sh
 #（推荐）一次性创建本地固定开发签名证书，之后重编译不会丢失辅助功能权限：
 ./scripts/setup_dev_cert.sh
 
-# 编译生成 DockNest.app 并安装到 /Applications
+# 编译生成 DockNest.app
 ./scripts/build_app.sh
+
+# 如已运行旧版先正常退出（触发 SIGTERM 自动恢复原生程序坞），再先删后拷（避免 cp -R 嵌套成 DockNest.app/DockNest.app）
+pkill -TERM -x DockNest 2>/dev/null || true
+sleep 1
+rm -rf /Applications/DockNest.app
 cp -R dist/DockNest.app /Applications/DockNest.app
 
 #（可选）打包标准安装包 DMG

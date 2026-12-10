@@ -46,7 +46,7 @@ macOS does not let you merge running messaging apps (WeChat, QQ, Slack, Discord,
 ### Option 1: Direct Download (Apple Silicon)
 
 1. Download the latest `.dmg` from **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)**.
-2. Drag `DockNest.app` into `/Applications`.
+2. If upgrading an existing version, **quit DockNest first** (it automatically restores your native Dock), then drag `DockNest.app` into `/Applications` in Finder and click **Replace**.
 3. Because indie open-source builds are not notarized with a paid Apple Developer ID yet, run once in Terminal before first launch:
    ```bash
    xattr -cr /Applications/DockNest.app
@@ -65,8 +65,14 @@ chmod +x scripts/*.sh
 # Accessibility permission persists across rebuilds:
 ./scripts/setup_dev_cert.sh
 
-# Build DockNest.app and install to /Applications
+# Build DockNest.app
 ./scripts/build_app.sh
+
+# Quit any existing instance cleanly (SIGTERM restores native Dock) and replace /Applications/DockNest.app
+# (avoids nesting DockNest.app/DockNest.app when upgrading)
+pkill -TERM -x DockNest 2>/dev/null || true
+sleep 1
+rm -rf /Applications/DockNest.app
 cp -R dist/DockNest.app /Applications/DockNest.app
 
 # (Optional) Build distributable DMG
