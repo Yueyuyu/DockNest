@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="./docs/logo.png" width="120" height="120" alt="DockNest Logo" />
+  <img src="./docs/logo.png" width="112" height="112" alt="DockNest Logo" />
 </p>
 
 <h1 align="center">DockNest</h1>
 
 <p align="center">
   <strong>A native Liquid Glass macOS Dock replacement that truly collapses running apps into badge-aware folders.</strong><br/>
-  Pure Swift &amp; SwiftUI · Single Process · 120fps Physics Drag-to-Reorder · Zero Xcode Required
+  Pure Swift &amp; SwiftUI · Single Process · Dual Popover Styles · 120fps Physics Drag-to-Reorder · Zero Xcode Required
 </p>
 
 <p align="center">
@@ -23,21 +23,55 @@
   <strong>English</strong> · <a href="./README_ZH.md">简体中文</a> · <a href="./README_JA.md">日本語</a> · <a href="./README_KO.md">한국어</a>
 </p>
 
+<p align="center">
+  <img src="./docs/showcase-hero.png" width="100%" alt="DockNest Hero Showcase — Collapse Running Messengers into Badge-Aware Liquid Glass Folders" />
+</p>
+
 ---
 
 ## Why DockNest?
 
-macOS does not let you merge running messaging apps (WeChat, QQ, Slack, Discord, Feishu/Lark, Telegram, Teams, etc.) into a single Dock folder — even if you use native Dock stacks, running apps still claim separate Dock slots on the right.
+macOS does not let you merge running messaging apps (WeChat, QQ, Lark/Feishu, Slack, Discord, Telegram, Messages, etc.) into a single Dock folder — even with native Dock stacks, running apps still claim separate Dock slots on the right and crowd your bar.
 
-**DockNest** solves this cleanly with a lightweight, native **Liquid Glass Dock replacement**:
+| Capability | Native macOS Dock / Stacks | DockNest |
+| :--- | :--- | :--- |
+| Collapse **running** apps into 1 folder slot | No (running apps always expand separately) | **Yes — 4+ active apps take only 1 slot** |
+| Real-time unread badge aggregation + per-app indicator | No | **Yes — 2×2 live mini red dots + total badge** |
+| Folder popover layout | Fixed stack / fan | **Smart Adaptive Grid (`2×2`–`4×N`) or Horizontal Capsule** |
+| Independent popover glass theme & opacity | No | **Yes — 6 themes (incl. Auto System) + 15%–100% opacity** |
+| Safety & reversibility | N/A | **Preview-first, anti-overlap guard, auto-restores on quit** |
 
-- **True Collapse of Running Apps**: Once an app is grouped inside a DockNest folder, it disappears from the main bar even while running — 5 running messengers take **only 1 slot**.
-- **2×2 Live Thumbnail + Per-App Red Dot Preview**: See which child app has unread messages right on the 2×2 folder preview, alongside the aggregated total unread count badge.
-- **120fps Physics Drag-to-Reorder**: Reorder folders and apps freely right on the Dock with native-grade spring animations, full icon bitmap caching, and zero-flicker glass backdrop.
-- **Safe Preview First & 100% Reversible**: Starts above your native macOS Dock so you can inspect every app first; switches cleanly with zero-overlap fade transitions and automatically restores your native macOS Dock on quit.
-- **Customizable Liquid Glass Studio**: 6 glass surface tints, **5%–100% opacity**, **32px–68px icon size**, **0px–16px icon spacing** (defaults to `0px` matching native macOS Dock geometry), 2×2 grid or minimal SF Symbol covers, and full reset controls.
-- **Built-in 4-Language UI**: Instant in-app switching across **English, 简体中文, 日本語, and 한국어**.
-- **100% Local & Private**: Single process, zero network requests, zero telemetry, zero modifications to third-party app bundles.
+---
+
+## Visual Tour
+
+### Two Popover Styles × Six Independent Glass Themes
+
+Choose per folder between **Smart Adaptive Grid** (`1–4` → `2×2`, `5–9` → `3×3`, `10+` → scrollable `4×N`) and **Ultra-Compact Horizontal Capsule** (`1–6` single row right above the Dock). Popover background color & opacity are completely decoupled from your Dock bar so white windows never bleed through.
+
+<p align="center">
+  <img src="./docs/showcase-popovers.png" width="100%" alt="DockNest Popover Styles — Smart Adaptive Grid and Ultra-Compact Horizontal Capsule" />
+</p>
+
+### Liquid Glass Studio & Independent Appearance Controls
+
+Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch popover styles, fine-tune Dock tint/opacity/size/spacing (`0px` native default to `16px`), and independently style your folder popovers — all in **English, 简体中文, 日本語, and 한국어**.
+
+<p align="center">
+  <img src="./docs/showcase-studio.png" width="100%" alt="DockNest Liquid Glass Studio — Folder Management and Independent Dock & Popover Controls" />
+</p>
+
+---
+
+## Highlights
+
+- **True Collapse of Running Apps**: Once grouped inside a DockNest folder, apps stay neatly inside even while running — zero duplicate icons on the main bar.
+- **2×2 Live Thumbnail + Per-App Red Dots**: Identify which child app received new messages directly on the 2×2 cover alongside the aggregated unread badge; background serial `AXStatusLabel` polling retains your last valid count on transient errors without false bounces.
+- **Dual Popover Styles & Smooth Large-Folder Scrolling**: Switch between **Smart Adaptive Grid** and **Ultra-Compact Horizontal Capsule** per folder, both with seamless bottom anchor carets and independent scrolling for large folders.
+- **120fps Physics Drag-to-Reorder**: Mix and reorder folders and pinned apps freely right on the Dock with native-grade spring physics, full bitmap icon caching, and zero-flicker glass backdrop.
+- **Anti-Overlap & Verified Reversible Takeover**: Starts safely above your native macOS Dock; serialized takeover uses a `1000s` hover delay, `visibleFrame` anti-overlap guard, live `autohide` drift sync, and read-back verified restoration on quit (preserving exact original key existence & floating-point delay).
+- **Resilient Config & Deep App Discovery**: Per-field lossy config decoding protects saved folders from unknown values, preserves corrupted `config.json` files untouched with one-click backup recovery, and recursively discovers utilities like `/System/Applications/Utilities/Terminal.app`.
+- **100% Local & Private**: Single process, zero network calls, zero telemetry, zero modifications to third-party app bundles.
 
 ---
 
@@ -65,6 +99,9 @@ chmod +x scripts/*.sh
 # Accessibility permission persists across rebuilds:
 ./scripts/setup_dev_cert.sh
 
+# (Optional) Run the zero-dependency regression verification suite
+./scripts/verify.sh
+
 # Build DockNest.app
 ./scripts/build_app.sh
 
@@ -82,18 +119,12 @@ cp -R dist/DockNest.app /Applications/DockNest.app
 open /Applications/DockNest.app
 ```
 
-> **Downloading a pre-built unsigned DMG from Releases?**
-> Because indie open-source builds are not notarized with a paid Apple Developer ID yet, macOS Gatekeeper may warn on first launch. Run:
-> ```bash
-> xattr -cr /Applications/DockNest.app
-> ```
-
 ---
 
 ## Permissions & Safety Guarantee
 
-- **Accessibility Permission (Read-Only)**: Used exclusively on-device to read `AXStatusLabel` unread counts from `com.apple.dock` (still readable even when native Dock auto-hide is enabled).
-- **Zero Risk to Your Native Dock**: DockNest never deletes or mutates your native Dock's `persistent-apps`. Takeover simply toggles macOS's built-in `autohide` preference and automatically restores your exact original settings whenever you click **Restore Native Dock** or quit DockNest.
+- **Accessibility Permission (Read-Only)**: Used exclusively on-device to read `AXStatusLabel` unread counts from `com.apple.dock` (still readable even while native Dock auto-hide is enabled).
+- **Zero Risk to Your Native Dock**: DockNest never deletes or mutates your native Dock's `persistent-apps`. Takeover toggles macOS's built-in `autohide` preference, verifies read-back on restore, and automatically restores your exact original settings whenever you click **Restore Native Dock** or quit DockNest.
 - **Manual Recovery Command** (in case of forced crash/power loss):
   ```bash
   defaults write com.apple.dock autohide -bool false && defaults delete com.apple.dock autohide-delay 2>/dev/null; killall Dock
@@ -105,33 +136,37 @@ open /Applications/DockNest.app
 
 ```text
 DockNest/
+├── VERSION                                  # Single source of truth for app & DMG versioning
 ├── Package.swift
+├── docs/                                    # App icon & visual README showcases
 ├── Sources/DockNest/
-│   ├── AppMain.swift                        # Single-instance accessory app entry & safe quit restore
+│   ├── AppMain.swift                        # Single-instance accessory app entry & SIGTERM restore
 │   ├── Localization/Localization.swift      # Built-in EN / ZH / JA / KO strings
-│   ├── Models/FolderModels.swift            # Folder, glass theme, surface tint & Dock order models
+│   ├── Models/FolderModels.swift            # Resilient Codable config, popover styles & glass tints
 │   ├── Services/
-│   │   ├── AppCatalog.swift                 # Localized app discovery & in-memory icon cache
-│   │   ├── BadgeMonitor.swift               # Single-process AXStatusLabel reader & Dock state store
+│   │   ├── AppCatalog.swift                 # Recursive app discovery (incl. Utilities) & icon cache
+│   │   ├── BadgeMonitor.swift               # Background serial AX badge reader & Dock state store
 │   │   ├── DockPersistenceManager.swift     # Read-only native Dock app order inspector
-│   │   ├── NativeDockTakeoverManager.swift  # Async native Dock auto-hide toggle with backup/restore
+│   │   ├── NativeDockTakeoverManager.swift  # Serialized takeover & read-back verified restore
 │   │   └── LaunchAtLoginManager.swift       # Native SMAppService login item integration
 │   └── UI/
-│       ├── CustomDockController.swift       # Floating panel layout & zero-overlap transitions
+│       ├── CustomDockController.swift       # Floating panel layout & visibleFrame anti-overlap guard
 │       ├── CustomDockView.swift             # 120fps physics drag-to-reorder Liquid Glass Dock
 │       ├── DockTileRenderer.swift           # Cached 2x2 live thumbnail & SF Symbol cover renderer
-│       ├── FolderPanelController.swift      # Anchored floating folder popover controller
-│       ├── FolderPopoverView.swift          # Liquid Glass folder grid with unread badges
-│       ├── LiquidGlassControls.swift        # Custom toggles, steppers, smooth slider & popovers
-│       ├── OnboardingView.swift             # First-launch guided folder creation
-│       ├── StudioView.swift                 # Adaptive Liquid Glass Studio & Settings/Reset center
+│       ├── FolderPanelController.swift      # Caret-anchored floating folder popover controller
+│       ├── FolderPopoverView.swift          # Smart Grid & Horizontal Capsule dual-style popover
+│       ├── LiquidGlassControls.swift        # Custom toggles, steppers, slider, tooltips & popovers
+│       ├── OnboardingView.swift             # First-launch guided setup preserving existing folders
+│       ├── StudioView.swift                 # Adaptive Liquid Glass Studio & independent settings
 │       └── StudioWindowController.swift     # Borderless frosted glass window host
 ├── scripts/
 │   ├── generate_app_icon.swift              # CoreGraphics generator for Crystal Glass logo & .icns
 │   ├── setup_dev_cert.sh                    # One-time local code-signing cert setup
 │   ├── build_app.sh                         # Release build + bundle + code-sign
-│   └── build_dmg.sh                         # Distributable DMG packager
-└── .github/workflows/release.yml            # Automated GitHub Release DMG builder
+│   ├── build_dmg.sh                         # Distributable DMG packager + hdiutil verify
+│   ├── verify.sh                            # Zero-dependency regression test runner
+│   └── verify_regression.swift              # Isolated regression suite covering core invariants
+└── .github/workflows/release.yml            # macos-26 CI verification & automated Release DMG builder
 ```
 
 ## License
