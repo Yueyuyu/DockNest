@@ -118,6 +118,9 @@ final class DockNestStore: ObservableObject {
             self.config = loaded
             self.seededDefaultFolderIDOnMissingConfig = nil
             self.selectedFolderID = loaded.folders.first?.id
+            if loaded.takeoverNativeDock && autoStartPolling {
+                NativeDockTakeoverManager.ensureBottomEdgeSuppressedAsync()
+            }
 
         case .corrupted(let originalURL, _):
             // Preserve the corrupted file completely untouched on disk; block accidental saves until user recovers.
@@ -560,6 +563,14 @@ final class DockNestStore: ObservableObject {
         }
     }
 
+    var shouldAutoResumeTakeoverOnLaunch: Bool {
+        config.hasCompletedOnboarding
+            && config.showCustomDock
+            && config.preferTakeoverOnLaunch
+            && !config.takeoverNativeDock
+            && corruptedConfigURL == nil
+    }
+
     func setTakeoverNativeDock(_ enabled: Bool) {
         guard !isTransitioningTakeover else { return }
         if let coordinator = onTakeoverTransitionRequested {
@@ -567,10 +578,11 @@ final class DockNestStore: ObservableObject {
             return
         }
         if enabled {
-            NativeDockTakeoverManager.enableTakeoverAsync { [weak self] result in
+            NativeDockTakeoverManager.enableTakeoverAsync(suppressBottomEdgePeek: true) { [weak self] result in
                 Task { @MainActor in
                     guard let self = self else { return }
-                    self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive)
+                    let active = NativeDockTakeoverManager.isTakeoverActive
+                    self.commitTakeoverState(active, updateLaunchPreference: active ? true : nil)
                     if !result.succeeded {
                         self.lastActionMessage = self.l10n.dockTakeoverFailed
                     }
@@ -580,7 +592,7 @@ final class DockNestStore: ObservableObject {
             NativeDockTakeoverManager.restoreNativeDockAsync { [weak self] result in
                 Task { @MainActor in
                     guard let self = self else { return }
-                    self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive)
+                    self.commitTakeoverState(NativeDockTakeoverManager.isTakeoverActive, updateLaunchPreference: false)
                     if !result.succeeded {
                         self.lastActionMessage = self.l10n.dockRestoreFailed
                     }
@@ -1014,6 +1026,9 @@ final class DockNestStore: ObservableObject {
     func setDockVisibilityMode(_ mode: DockVisibilityMode) {
         config.dockVisibilityMode = mode
         saveConfig()
+        if config.takeoverNativeDock {
+            NativeDockTakeoverManager.ensureBottomEdgeSuppressedAsync()
+        }
         onDisplayOrVisibilityChanged?()
     }
 
@@ -1340,8 +1355,11 @@ final class DockNestStore: ObservableObject {
 
     // MARK: - Persistence
 
-    func commitTakeoverState(_ enabled: Bool) {
+    func commitTakeoverState(_ enabled: Bool, updateLaunchPreference: Bool? = nil) {
         config.takeoverNativeDock = enabled
+        if let pref = updateLaunchPreference {
+            config.preferTakeoverOnLaunch = pref
+        }
         saveConfig()
     }
 

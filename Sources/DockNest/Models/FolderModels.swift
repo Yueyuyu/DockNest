@@ -369,6 +369,7 @@ struct DockNestAppConfig: Codable, Equatable {
     var hasCompletedOnboarding: Bool
     var showCustomDock: Bool
     var takeoverNativeDock: Bool
+    var preferTakeoverOnLaunch: Bool
     var silentLaunchOnStartup: Bool
     var dockVisibilityMode: DockVisibilityMode
     var dockDisplayMode: DockDisplayMode
@@ -396,6 +397,7 @@ struct DockNestAppConfig: Codable, Equatable {
         case hasCompletedOnboarding
         case showCustomDock
         case takeoverNativeDock
+        case preferTakeoverOnLaunch
         case silentLaunchOnStartup
         case dockVisibilityMode
         case dockDisplayMode
@@ -423,6 +425,7 @@ struct DockNestAppConfig: Codable, Equatable {
         hasCompletedOnboarding: Bool,
         showCustomDock: Bool,
         takeoverNativeDock: Bool,
+        preferTakeoverOnLaunch: Bool? = nil,
         silentLaunchOnStartup: Bool = false,
         dockVisibilityMode: DockVisibilityMode = .autoHideOnFullscreen,
         dockDisplayMode: DockDisplayMode = .primaryScreen,
@@ -448,6 +451,7 @@ struct DockNestAppConfig: Codable, Equatable {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.showCustomDock = showCustomDock
         self.takeoverNativeDock = takeoverNativeDock
+        self.preferTakeoverOnLaunch = preferTakeoverOnLaunch ?? takeoverNativeDock
         self.silentLaunchOnStartup = silentLaunchOnStartup
         self.dockVisibilityMode = dockVisibilityMode
         self.dockDisplayMode = dockDisplayMode
@@ -478,6 +482,7 @@ struct DockNestAppConfig: Codable, Equatable {
         self.hasCompletedOnboarding = (try? c.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? false
         self.showCustomDock = (try? c.decode(Bool.self, forKey: .showCustomDock)) ?? true
         self.takeoverNativeDock = (try? c.decode(Bool.self, forKey: .takeoverNativeDock)) ?? false
+        self.preferTakeoverOnLaunch = (try? c.decode(Bool.self, forKey: .preferTakeoverOnLaunch)) ?? self.takeoverNativeDock
         self.silentLaunchOnStartup = (try? c.decode(Bool.self, forKey: .silentLaunchOnStartup)) ?? false
         self.dockVisibilityMode = (try? c.decode(DockVisibilityMode.self, forKey: .dockVisibilityMode)) ?? .autoHideOnFullscreen
         self.dockDisplayMode = (try? c.decode(DockDisplayMode.self, forKey: .dockDisplayMode)) ?? .primaryScreen
@@ -567,6 +572,7 @@ struct DockNestAppConfig: Codable, Equatable {
         hasCompletedOnboarding: false,
         showCustomDock: true,
         takeoverNativeDock: false,
+        preferTakeoverOnLaunch: false,
         silentLaunchOnStartup: false,
         dockVisibilityMode: .autoHideOnFullscreen,
         dockDisplayMode: .primaryScreen,

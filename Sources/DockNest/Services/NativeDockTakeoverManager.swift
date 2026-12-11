@@ -166,22 +166,34 @@ final class NativeDockTakeoverController: @unchecked Sendable {
         }
     }
 
+    var willRestartDockOnRestore: Bool {
+        runOnWorkerSync {
+            guard defaults.bool(forKey: BackupKeys.hadSavedState) else { return false }
+            return defaults.object(forKey: BackupKeys.modifiedDelay) == nil
+                ? true
+                : defaults.bool(forKey: BackupKeys.modifiedDelay)
+        }
+    }
+
     @discardableResult
-    func enableTakeoverSync() -> Bool {
+    func enableTakeoverSync(suppressBottomEdgePeek: Bool = false) -> Bool {
         runOnWorkerSync {
-            enableTakeoverLocked().succeeded
+            enableTakeoverLocked(suppressBottomEdgePeek: suppressBottomEdgePeek).succeeded
         }
     }
 
-    func enableTakeoverDetailedSync() -> TakeoverOperationResult {
+    func enableTakeoverDetailedSync(suppressBottomEdgePeek: Bool = false) -> TakeoverOperationResult {
         runOnWorkerSync {
-            enableTakeoverLocked()
+            enableTakeoverLocked(suppressBottomEdgePeek: suppressBottomEdgePeek)
         }
     }
 
-    func enableTakeoverAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {
+    func enableTakeoverAsync(
+        suppressBottomEdgePeek: Bool = false,
+        completion: @escaping @Sendable (TakeoverOperationResult) -> Void
+    ) {
         workerQueue.async { [self] in
-            let result = enableTakeoverLocked()
+            let result = enableTakeoverLocked(suppressBottomEdgePeek: suppressBottomEdgePeek)
             let delay = (result.succeeded && !result.usedSmoothTransition) ? settleDelaySeconds : 0
             if delay > 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
@@ -190,6 +202,27 @@ final class NativeDockTakeoverController: @unchecked Sendable {
             } else {
                 DispatchQueue.main.async {
                     completion(result)
+                }
+            }
+        }
+    }
+
+    /// When DockNest itself is in Auto-Hide mode during takeover, ensures `autohide-delay = 1000`
+    /// is applied to `com.apple.dock` so moving the cursor to the bottom screen edge to wake DockNest
+    /// never triggers macOS's native Dock on top of DockNest.
+    @discardableResult
+    func ensureBottomEdgeSuppressedSync() -> Bool {
+        runOnWorkerSync {
+            ensureBottomEdgeSuppressedLocked()
+        }
+    }
+
+    func ensureBottomEdgeSuppressedAsync(completion: (@Sendable (Bool) -> Void)? = nil) {
+        workerQueue.async { [self] in
+            let ok = ensureBottomEdgeSuppressedLocked()
+            if let completion {
+                DispatchQueue.main.async {
+                    completion(ok)
                 }
             }
         }
@@ -244,7 +277,7 @@ final class NativeDockTakeoverController: @unchecked Sendable {
         return false
     }
 
-    private func enableTakeoverLocked() -> TakeoverOperationResult {
+    private func enableTakeoverLocked(suppressBottomEdgePeek: Bool = false) -> TakeoverOperationResult {
         if !defaults.bool(forKey: BackupKeys.hadSavedState) {
             let autohideRead = backend.read(key: "autohide")
             let autohideExists: Bool
@@ -300,13 +333,15 @@ final class NativeDockTakeoverController: @unchecked Sendable {
         }
 
         // Fast zero-stutter path: toggle macOS Dock auto-hide smoothly via System Events (NO killall Dock!)
-        if backend.setAutohideSmoothly(true) {
+        // Skipped when suppressBottomEdgePeek is required (e.g. DockNest Auto-Hide mode) so `autohide-delay=1000`
+        // actually loads into Dock.app and prevents native Dock from popping over DockNest at y=0.
+        if !suppressBottomEdgePeek && backend.setAutohideSmoothly(true) {
             if waitUntilAutohideMatches(true) {
                 return TakeoverOperationResult(succeeded: true, usedSmoothTransition: true)
             }
         }
 
-        // Fallback path (when Automation permission is unavailable or disabled): CFPreferences + restart Dock
+        // Full suppression / fallback path: CFPreferences (`autohide=true`, `autohide-delay=1000`) + reload Dock
         let wroteAutohide = backend.writeBool(key: "autohide", value: true)
         let wroteDelay = backend.writeFloat(key: "autohide-delay", rawValue: "1000")
         guard wroteAutohide && wroteDelay else {
@@ -317,6 +352,22 @@ final class NativeDockTakeoverController: @unchecked Sendable {
 
         backend.restartDockProcess()
         return TakeoverOperationResult(succeeded: true, usedSmoothTransition: false)
+    }
+
+    private func ensureBottomEdgeSuppressedLocked() -> Bool {
+        guard defaults.bool(forKey: BackupKeys.hadSavedState) else { return false }
+        if defaults.bool(forKey: BackupKeys.modifiedDelay),
+           case .value(let raw) = backend.read(key: "autohide-delay"),
+           let val = Double(raw), val >= 100 {
+            return true
+        }
+        let wroteAutohide = backend.writeBool(key: "autohide", value: true)
+        let wroteDelay = backend.writeFloat(key: "autohide-delay", rawValue: "1000")
+        guard wroteAutohide && wroteDelay else { return false }
+        defaults.set(true, forKey: BackupKeys.modifiedDelay)
+        defaults.synchronize()
+        backend.restartDockProcess()
+        return true
     }
 
     private func restoreNativeDockLocked() -> TakeoverOperationResult {
@@ -430,6 +481,10 @@ enum NativeDockTakeoverManager {
         shared.isTakeoverActive
     }
 
+    static var willRestartDockOnRestore: Bool {
+        shared.willRestartDockOnRestore
+    }
+
     /// Lightweight zero-subprocess check of whether macOS native Dock currently has auto-hide enabled.
     static func isNativeDockAutohideEnabled() -> Bool {
         CFPreferencesAppSynchronize("com.apple.dock" as CFString)
@@ -441,8 +496,15 @@ enum NativeDockTakeoverManager {
         return CGFloat(max(44.0, min(tile, 96.0))) + 24.0
     }
 
-    static func enableTakeoverAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {
-        shared.enableTakeoverAsync(completion: completion)
+    static func enableTakeoverAsync(
+        suppressBottomEdgePeek: Bool = false,
+        completion: @escaping @Sendable (TakeoverOperationResult) -> Void
+    ) {
+        shared.enableTakeoverAsync(suppressBottomEdgePeek: suppressBottomEdgePeek, completion: completion)
+    }
+
+    static func ensureBottomEdgeSuppressedAsync(completion: (@Sendable (Bool) -> Void)? = nil) {
+        shared.ensureBottomEdgeSuppressedAsync(completion: completion)
     }
 
     static func restoreNativeDockAsync(completion: @escaping @Sendable (TakeoverOperationResult) -> Void) {

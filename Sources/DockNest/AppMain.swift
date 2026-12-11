@@ -153,8 +153,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
-        // Show Liquid Glass Dock immediately
-        dockController.show()
+        // Show Liquid Glass Dock immediately (or seamlessly auto-resume bottom takeover after quit/reboot)
+        if store.shouldAutoResumeTakeoverOnLaunch {
+            dockController.performZeroOverlapTakeoverTransition(enable: true, isAutoResume: true)
+        } else {
+            dockController.show()
+        }
 
         let shouldStartSilently = CommandLine.arguments.contains("--background")
             || (store.config.silentLaunchOnStartup && store.config.hasCompletedOnboarding)

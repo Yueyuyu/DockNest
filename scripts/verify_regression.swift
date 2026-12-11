@@ -166,7 +166,27 @@ private func runAllChecks() {
         let enableRes = smoothCtrl.enableTakeoverDetailedSync()
         assertTrue(enableRes.succeeded && enableRes.usedSmoothTransition, "smooth path should succeed without restart")
         assertTrue(smoothBackend.restartCount == 0, "smooth path must NOT call restartDockProcess")
+        assertTrue(!smoothCtrl.willRestartDockOnRestore, "pure smooth takeover does not require Dock restart on restore")
         assertTrue(smoothBackend.values["autohide"] == "1" && smoothBackend.values["autohide-delay"] == "0.1234", "smooth path keeps original delay untouched")
+
+        // Upgrade smooth takeover to bottom-edge suppression -> locks autohide-delay=1000 & marks modifiedDelay
+        assertTrue(smoothCtrl.ensureBottomEdgeSuppressedSync(), "ensureBottomEdgeSuppressedSync should succeed")
+        assertTrue(smoothBackend.values["autohide-delay"] == "1000", "bottom-edge suppression must write autohide-delay=1000")
+        assertTrue(smoothCtrl.willRestartDockOnRestore, "modified delay must require Dock reload on restore")
+        let suppressedRestore = smoothCtrl.restoreNativeDockDetailedSync()
+        assertTrue(suppressedRestore.succeeded && !suppressedRestore.usedSmoothTransition, "restore after suppression must verify & reload Dock")
+        assertTrue(smoothBackend.values["autohide"] == nil && smoothBackend.values["autohide-delay"] == "0.1234", "restore after suppression must preserve exact 0.1234 delay")
+
+        // Direct takeover with suppressBottomEdgePeek: true immediately locks autohide-delay=1000
+        let directSuppressed = smoothCtrl.enableTakeoverDetailedSync(suppressBottomEdgePeek: true)
+        assertTrue(directSuppressed.succeeded && !directSuppressed.usedSmoothTransition, "direct suppressed takeover writes delay=1000")
+        assertTrue(smoothBackend.values["autohide"] == "1" && smoothBackend.values["autohide-delay"] == "1000", "direct suppressed takeover writes both keys")
+        assertTrue(smoothCtrl.restoreNativeDockDetailedSync().succeeded, "direct suppressed takeover restores cleanly")
+        assertTrue(smoothBackend.values["autohide"] == nil && smoothBackend.values["autohide-delay"] == "0.1234", "direct suppressed restore cleans keys & restores 0.1234")
+
+        // Pure smooth round-trip with 0 restarts
+        smoothBackend.restartCount = 0
+        assertTrue(smoothCtrl.enableTakeoverDetailedSync().usedSmoothTransition, "pure smooth enable")
         let restoreRes = smoothCtrl.restoreNativeDockDetailedSync()
         assertTrue(restoreRes.succeeded && restoreRes.usedSmoothTransition, "smooth restore should succeed without restart")
         assertTrue(smoothBackend.restartCount == 0, "smooth restore must NOT call restartDockProcess")
@@ -398,7 +418,41 @@ private func runAllChecks() {
             liveNativeAutohide: false
         )
         assertTrue(!store.config.takeoverNativeDock, "takeoverNativeDock must auto-sync to false when native Dock is visible")
-        print("PASS [4/12]: Badge failure retention, zero false bounce, background polling & anti-overlap sync")
+
+        // Verify v0.5.0 config migration & auto-resume takeover on relaunch after clean quit/reboot
+        let legacyTakeoverURL = tempRoot.appendingPathComponent("legacy_takeover.json")
+        let legacyRaw = """
+        {
+          "hasCompletedOnboarding": true,
+          "showCustomDock": true,
+          "takeoverNativeDock": true,
+          "folders": []
+        }
+        """
+        try! legacyRaw.data(using: .utf8)!.write(to: legacyTakeoverURL)
+        let relaunchStore = DockNestStore(
+            configFileURL: legacyTakeoverURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            nativeAutohideReader: { false },
+            suggestedFoldersProvider: { _ in [] }
+        )
+        assertTrue(relaunchStore.config.preferTakeoverOnLaunch, "legacy v0.5.0 config with takeoverNativeDock=true must migrate preferTakeoverOnLaunch=true")
+        assertTrue(!relaunchStore.config.takeoverNativeDock, "live takeoverNativeDock starts false after clean quit restored native Dock")
+        assertTrue(relaunchStore.shouldAutoResumeTakeoverOnLaunch, "completed onboarding + preferTakeoverOnLaunch must trigger auto-resume on launch")
+
+        // Explicit user restore clears launch preference so next launch stays in safe preview mode
+        relaunchStore.commitTakeoverState(false, updateLaunchPreference: false)
+        assertTrue(!relaunchStore.config.preferTakeoverOnLaunch && !relaunchStore.shouldAutoResumeTakeoverOnLaunch, "explicit restore must disable auto-resume on next launch")
+
+        // Incomplete onboarding must never auto-resume takeover
+        relaunchStore.config.hasCompletedOnboarding = false
+        relaunchStore.config.preferTakeoverOnLaunch = true
+        assertTrue(!relaunchStore.shouldAutoResumeTakeoverOnLaunch, "incomplete onboarding must never auto-resume takeover")
+        print("PASS [4/12]: Badge failure retention, zero false bounce, background polling, anti-overlap & auto-resume sync")
     }
 
     // ---------------------------------------------------------
@@ -700,6 +754,15 @@ private func runAllChecks() {
         assertTrue(!CustomDockController.shouldAutoHideDock(mode: .autoHideOnFullscreen, isFrontmostFullscreenOnTargetScreen: true, isPointerAtBottomRevealEdge: true, isPointerInsideDock: false, isAnyPopoverVisible: false, isDragging: false), "bottom edge pointer reveals Dock in fullscreen")
         assertTrue(!CustomDockController.shouldAutoHideDock(mode: .autoHideAlways, isFrontmostFullscreenOnTargetScreen: false, isPointerAtBottomRevealEdge: false, isPointerInsideDock: false, isAnyPopoverVisible: true, isDragging: false), "open popover keeps autoHideAlways Dock visible")
         assertTrue(CustomDockController.shouldAutoHideDock(mode: .autoHideAlways, isFrontmostFullscreenOnTargetScreen: false, isPointerAtBottomRevealEdge: false, isPointerInsideDock: false, isAnyPopoverVisible: false, isDragging: false), "autoHideAlways hides when pointer away")
+
+        // Notched MacBook Pro (1512x982) native Fullscreen Spaces start below 33pt notch (Y=33, H=949)
+        let notchedScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let notchedFullscreenWindow = CGRect(x: 0, y: 33, width: 1512, height: 949)
+        assertTrue(CustomDockController.isFullscreenWindowMatch(axFullScreen: true, windowRect: notchedFullscreenWindow, targetScreenCGFrame: notchedScreen), "notched MacBook native fullscreen must match via AXFullScreen")
+        assertTrue(!CustomDockController.isFullscreenWindowMatch(axFullScreen: false, windowRect: notchedFullscreenWindow, targetScreenCGFrame: notchedScreen), "normal maximized desktop window on notched Mac must NOT false-positive as fullscreen")
+        assertTrue(CustomDockController.isFullscreenWindowMatch(axFullScreen: nil, windowRect: notchedScreen, targetScreenCGFrame: notchedScreen), "borderless full-frame video/game spanning full display must match fallback")
+        let otherScreenWindow = CGRect(x: 1512, y: 0, width: 2560, height: 1440)
+        assertTrue(!CustomDockController.isFullscreenWindowMatch(axFullScreen: true, windowRect: otherScreenWindow, targetScreenCGFrame: notchedScreen), "fullscreen window on secondary display must NOT hide Dock on primary display")
         print("PASS [11/12]: Multi-display selection & fullscreen/auto-hide state machine verified")
     }
 

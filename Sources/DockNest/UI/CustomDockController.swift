@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 import SwiftUI
 
@@ -219,6 +220,27 @@ final class CustomDockController: NSObject {
         return capsuleScreenRect.contains(point)
     }
 
+    /// Pure fullscreen detection predicate handling both notched MacBooks (e.g. Y=33, H=949 on 1512x982)
+    /// via `AXFullScreen` and borderless full-frame games/video players via CGWindow bounds.
+    static func isFullscreenWindowMatch(
+        axFullScreen: Bool?,
+        windowRect: CGRect,
+        targetScreenCGFrame: CGRect
+    ) -> Bool {
+        let onTargetScreen = windowRect.intersects(targetScreenCGFrame)
+            && abs(windowRect.midX - targetScreenCGFrame.midX) < targetScreenCGFrame.width * 0.5
+        guard onTargetScreen else { return false }
+
+        if axFullScreen == true {
+            return true
+        }
+        // Fallback for borderless fullscreen videos/games that span the entire display (including notch area)
+        return abs(windowRect.minX - targetScreenCGFrame.minX) <= 4
+            && abs(windowRect.minY - targetScreenCGFrame.minY) <= 4
+            && abs(windowRect.width - targetScreenCGFrame.width) <= 4
+            && abs(windowRect.height - targetScreenCGFrame.height) <= 4
+    }
+
     // MARK: - Show / Hide / Coordinates
 
     func show() {
@@ -393,7 +415,7 @@ final class CustomDockController: NSObject {
         let mode = store.config.dockVisibilityMode
         guard let screen = resolvedTargetScreen(mouseLocation: mouseLocation) else { return }
 
-        let edgeTriggerHeight: CGFloat = isAutoHidden ? 8 : 26
+        let edgeTriggerHeight: CGFloat = isAutoHidden ? 18 : 34
         let atBottomEdge = mouseLocation.x >= screen.frame.minX
             && mouseLocation.x <= screen.frame.maxX
             && mouseLocation.y >= screen.frame.minY - 2
@@ -459,18 +481,16 @@ final class CustomDockController: NSObject {
         }
     }
 
-    /// Detects native macOS fullscreen windows on `screen` without requiring Screen Recording permission.
+    /// Detects native macOS fullscreen windows on `screen` (including notched MacBook Pro displays
+    /// where native Fullscreen Spaces start below the 33pt notch) using official `AXFullScreen` +
+    /// borderless full-frame CGWindow bounds fallback.
     private func isFrontmostAppFullscreen(on screen: NSScreen) -> Bool {
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               front.bundleIdentifier != "com.apple.finder" else {
             return false
         }
-        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return false
-        }
 
-        // Convert AppKit bottom-left screen frame to CoreGraphics top-left display coordinates
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
         let targetCGFrame = CGRect(
             x: screen.frame.minX,
@@ -480,23 +500,46 @@ final class CustomDockController: NSObject {
         )
 
         let frontPID = front.processIdentifier
+        let axFullScreen = focusedWindowAXFullScreen(pid: frontPID)
+
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return axFullScreen == true
+        }
+
         for entry in rawList {
             guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
                   pid == frontPID,
                   let layer = entry[kCGWindowLayer as String] as? Int,
                   layer == 0,
                   let dict = entry[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: dict) else {
+                  let rect = CGRect(dictionaryRepresentation: dict),
+                  rect.width >= 200, rect.height >= 200 else {
                 continue
             }
-            if abs(rect.minX - targetCGFrame.minX) <= 4
-                && abs(rect.minY - targetCGFrame.minY) <= 4
-                && abs(rect.width - targetCGFrame.width) <= 4
-                && abs(rect.height - targetCGFrame.height) <= 4 {
+            if Self.isFullscreenWindowMatch(
+                axFullScreen: axFullScreen,
+                windowRect: rect,
+                targetScreenCGFrame: targetCGFrame
+            ) {
                 return true
             }
         }
         return false
+    }
+
+    private func focusedWindowAXFullScreen(pid: pid_t) -> Bool? {
+        let appEl = AXUIElementCreateApplication(pid)
+        var winRef: AnyObject?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+              let winEl = winRef else {
+            return nil
+        }
+        var fsRef: AnyObject?
+        guard AXUIElementCopyAttributeValue(winEl as! AXUIElement, "AXFullScreen" as CFString, &fsRef) == .success,
+              let num = fsRef as? NSNumber else {
+            return nil
+        }
+        return num.boolValue
     }
 
     private func updateCapsuleLocalRect(_ localRect: CGRect) {
@@ -579,7 +622,7 @@ final class CustomDockController: NSObject {
 
     // MARK: - Zero-Overlap Takeover / Restore Transitions
 
-    func performZeroOverlapTakeoverTransition(enable: Bool) {
+    func performZeroOverlapTakeoverTransition(enable: Bool, isAutoResume: Bool = false) {
         guard !store.isTransitioningTakeover else { return }
         store.isTransitioningTakeover = true
         isAutoHidden = false
@@ -589,15 +632,23 @@ final class CustomDockController: NSObject {
 
         let initialInset = currentNativeDockBottomInset()
 
+        let willReloadDock = enable ? true : NativeDockTakeoverManager.willRestartDockOnRestore
+
         let onBackendFinished: @Sendable (TakeoverOperationResult) -> Void = { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
 
                 if result.succeeded && result.usedSmoothTransition {
                     let actualTakeover = NativeDockTakeoverManager.isTakeoverActive
-                    self.store.commitTakeoverState(actualTakeover)
+                    let prefUpdate: Bool? = isAutoResume ? nil : (enable ? (actualTakeover ? true : nil) : false)
+                    self.store.commitTakeoverState(actualTakeover, updateLaunchPreference: prefUpdate)
                     let targetRect = self.computeTargetPanelRect(overrideTakeoverState: actualTakeover)
                     self.hasPositionedOnce = true
+                    if !self.panel.isVisible {
+                        self.panel.setFrame(targetRect, display: true)
+                        self.panel.alphaValue = 0
+                        self.panel.orderFrontRegardless()
+                    }
 
                     NSAnimationContext.runAnimationGroup({ ctx in
                         ctx.duration = 0.34
@@ -615,36 +666,78 @@ final class CustomDockController: NSObject {
                     return
                 }
 
-                let startFrame = self.panel.frame
-                let exitOffsetY: CGFloat = enable ? -10 : 10
-                let exitFrame = NSRect(
-                    x: startFrame.origin.x,
-                    y: startFrame.origin.y + exitOffsetY,
-                    width: startFrame.width,
-                    height: startFrame.height
-                )
-                NSAnimationContext.runAnimationGroup({ ctx in
-                    ctx.duration = 0.12
-                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
-                    self.panel.animator().alphaValue = 0
-                    self.panel.animator().setFrame(exitFrame, display: true)
-                }, completionHandler: { [weak self] in
-                    Task { @MainActor [weak self] in
-                        self?.waitForNativeDockSettled(
-                            expectHidden: enable,
-                            initialInset: initialInset,
-                            succeeded: result.succeeded,
-                            requestedEnable: enable
-                        )
-                    }
-                })
+                if self.panel.isVisible && self.panel.alphaValue > 0.05 {
+                    let startFrame = self.panel.frame
+                    let exitOffsetY: CGFloat = enable ? -10 : 10
+                    let exitFrame = NSRect(
+                        x: startFrame.origin.x,
+                        y: startFrame.origin.y + exitOffsetY,
+                        width: startFrame.width,
+                        height: startFrame.height
+                    )
+                    NSAnimationContext.runAnimationGroup({ ctx in
+                        ctx.duration = 0.12
+                        ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+                        self.panel.animator().alphaValue = 0
+                        self.panel.animator().setFrame(exitFrame, display: true)
+                    }, completionHandler: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            self?.waitForNativeDockSettled(
+                                expectHidden: enable,
+                                initialInset: initialInset,
+                                succeeded: result.succeeded,
+                                requestedEnable: enable,
+                                isAutoResume: isAutoResume
+                            )
+                        }
+                    })
+                } else {
+                    self.waitForNativeDockSettled(
+                        expectHidden: enable,
+                        initialInset: initialInset,
+                        succeeded: result.succeeded,
+                        requestedEnable: enable,
+                        isAutoResume: isAutoResume
+                    )
+                }
             }
         }
 
-        if enable {
-            NativeDockTakeoverManager.enableTakeoverAsync(completion: onBackendFinished)
+        let triggerBackend: () -> Void = {
+            if enable {
+                // Always lock `autohide-delay=1000` during takeover so hovering the bottom screen edge
+                // in ANY visibility mode (alwaysShow / fullscreen / auto-hide) never pops macOS's native Dock over DockNest.
+                NativeDockTakeoverManager.enableTakeoverAsync(
+                    suppressBottomEdgePeek: true,
+                    completion: onBackendFinished
+                )
+            } else {
+                NativeDockTakeoverManager.restoreNativeDockAsync(completion: onBackendFinished)
+            }
+        }
+
+        if willReloadDock && panel.isVisible && panel.alphaValue > 0.05 {
+            // Pre-fade DockNest out BEFORE restarting Dock.app so the two Docks never overlap for even 1 frame.
+            let startFrame = panel.frame
+            let exitOffsetY: CGFloat = enable ? -10 : 10
+            let exitFrame = NSRect(
+                x: startFrame.origin.x,
+                y: startFrame.origin.y + exitOffsetY,
+                width: startFrame.width,
+                height: startFrame.height
+            )
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.12
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+                panel.animator().alphaValue = 0
+                panel.animator().setFrame(exitFrame, display: true)
+            }, completionHandler: {
+                Task { @MainActor in
+                    triggerBackend()
+                }
+            })
         } else {
-            NativeDockTakeoverManager.restoreNativeDockAsync(completion: onBackendFinished)
+            triggerBackend()
         }
     }
 
@@ -687,6 +780,7 @@ final class CustomDockController: NSObject {
         recomputeVisibleCapsuleScreenRect()
         updateMousePassthrough(for: NSEvent.mouseLocation)
         store.isTransitioningTakeover = false
+        evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
         store.refreshNow()
     }
 
@@ -694,7 +788,8 @@ final class CustomDockController: NSObject {
         expectHidden: Bool,
         initialInset: CGFloat,
         succeeded: Bool,
-        requestedEnable: Bool
+        requestedEnable: Bool,
+        isAutoResume: Bool
     ) {
         let startTime = Date()
         let minWait: TimeInterval = succeeded ? 0.18 : 0.0
@@ -710,7 +805,7 @@ final class CustomDockController: NSObject {
         }
 
         if isSettledNow() {
-            completeRevealAfterTransition(succeeded: succeeded, requestedEnable: requestedEnable)
+            completeRevealAfterTransition(succeeded: succeeded, requestedEnable: requestedEnable, isAutoResume: isAutoResume)
             return
         }
 
@@ -725,16 +820,17 @@ final class CustomDockController: NSObject {
                     timer.invalidate()
                     self.settleCheckTimer = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
-                        self?.completeRevealAfterTransition(succeeded: succeeded, requestedEnable: requestedEnable)
+                        self?.completeRevealAfterTransition(succeeded: succeeded, requestedEnable: requestedEnable, isAutoResume: isAutoResume)
                     }
                 }
             }
         }
     }
 
-    private func completeRevealAfterTransition(succeeded: Bool, requestedEnable: Bool) {
+    private func completeRevealAfterTransition(succeeded: Bool, requestedEnable: Bool, isAutoResume: Bool) {
         let actualTakeover = NativeDockTakeoverManager.isTakeoverActive
-        store.commitTakeoverState(actualTakeover)
+        let prefUpdate: Bool? = isAutoResume ? nil : (requestedEnable ? (actualTakeover ? true : nil) : false)
+        store.commitTakeoverState(actualTakeover, updateLaunchPreference: prefUpdate)
         if !succeeded {
             store.lastActionMessage = requestedEnable
                 ? store.l10n.dockTakeoverFailed
@@ -752,6 +848,10 @@ final class CustomDockController: NSObject {
 
         panel.setFrame(entryRect, display: true)
         hasPositionedOnce = true
+        if !panel.isVisible {
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+        }
 
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.26
@@ -764,6 +864,7 @@ final class CustomDockController: NSObject {
                 self.recomputeVisibleCapsuleScreenRect()
                 self.updateMousePassthrough(for: NSEvent.mouseLocation)
                 self.store.isTransitioningTakeover = false
+                self.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
                 self.store.refreshNow()
             }
         })
