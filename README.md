@@ -13,7 +13,7 @@
   <a href="https://github.com/Yueyuyu/DockNest/releases/latest">
     <img src="https://img.shields.io/github/v/release/Yueyuyu/DockNest?style=flat-square&color=007AFF&label=Download" alt="Download Latest Release" />
   </a>
-  <img src="https://img.shields.io/badge/macOS-13.0%2B-007AFF?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
+  <img src="https://img.shields.io/badge/macOS-13.0%2B%20(Universal)-007AFF?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+ Universal" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9+" />
   <img src="https://img.shields.io/badge/License-MIT-34C759?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/i18n-EN%20%7C%20中文%20%7C%20日本語%20%7C%20한국어-5856D6?style=flat-square" alt="Multilingual" />
@@ -65,28 +65,36 @@ Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch p
 
 ## Highlights
 
-- **True Collapse of Running Apps**: Once grouped inside a DockNest folder, apps stay neatly inside even while running — zero duplicate icons on the main bar.
-- **2×2 Live Thumbnail + Per-App Red Dots**: Identify which child app received new messages directly on the 2×2 cover alongside the aggregated unread badge; background serial `AXStatusLabel` polling retains your last valid count on transient errors without false bounces.
-- **Dual Popover Styles & Smooth Large-Folder Scrolling**: Switch between **Smart Adaptive Grid** and **Ultra-Compact Horizontal Capsule** per folder, both with seamless bottom anchor carets and independent scrolling for large folders.
-- **120fps Physics Drag-to-Reorder**: Mix and reorder folders and pinned apps freely right on the Dock with native-grade spring physics, full bitmap icon caching, and zero-flicker glass backdrop.
-- **Anti-Overlap & Verified Reversible Takeover**: Starts safely above your native macOS Dock; serialized takeover uses a `1000s` hover delay, `visibleFrame` anti-overlap guard, live `autohide` drift sync, and read-back verified restoration on quit (preserving exact original key existence & floating-point delay).
-- **Resilient Config & Deep App Discovery**: Per-field lossy config decoding protects saved folders from unknown values, preserves corrupted `config.json` files untouched with one-click backup recovery, and recursively discovers utilities like `/System/Applications/Utilities/Terminal.app`.
-- **100% Local & Private**: Single process, zero network calls, zero telemetry, zero modifications to third-party app bundles.
+- **True Collapse of Running Apps & iOS-Style Merge/Pop-Out**: Once grouped inside a DockNest folder, apps stay neatly inside even while running — zero duplicate icons on the main bar. Drag any Dock app onto a folder or another app (hold `280ms`) to merge directly, or drag out of a popover back onto the Dock.
+- **2×2 Live Thumbnail + Global Unread Hotkeys (`⌥M` / `⌥F`)**: Identify which child app received new messages directly on the 2×2 cover; background serial `AXStatusLabel` polling retains your last valid count on transient errors. Press **`⌥M`** anytime to jump straight to (and cycle through) the latest unread app, or **`⌥F`** to toggle your primary folder.
+- **Dual Popover Styles, Live Studio Preview & Hover-to-Open**: Switch between **Smart Adaptive Grid** and **Ultra-Compact Horizontal Capsule** per folder with an instant live-morphing preview right inside Studio, optional hover-to-open folders, seamless bottom anchor carets, and independent scrolling for large folders.
+- **Zero-Restart Smooth Takeover, Fullscreen Auto-Hide & Multi-Display**: Prefers Apple's official `System Events` for zero-`killall Dock` smooth transitions (`CFPreferences` fallback included), passes clicks cleanly through transparent Dock margins, supports **Always Show / Hide in Fullscreen / Auto-Hide**, and works across multiple displays (**Primary / Follow Mouse / Specific Display**).
+- **Focus Profiles, File Drag-and-Drop & Opt-In Window Previews**: Switch Work / Off-Work profiles to hide or mute work folders without leaking running apps back to the Dock; drop files onto apps, Trash, or folders (auto-opens after `300ms`); optionally enable **ScreenCaptureKit live window previews** on hover (off by default to keep permissions minimal).
+- **Launch at Login, Config Backup & Native SHA-256 Updater**: Native `SMAppService` Launch at Login + Silent Startup, versioned JSON config export/import (with automatic pre-import backup), resilient config decoding, recursive app discovery (including `/System/Applications/Utilities`), and built-in GitHub Releases update checking with SHA-256 verification.
+- **Private by Design**: Single process, zero telemetry, zero modifications to third-party app bundles — network is only accessed when you explicitly click **Check for Updates**.
 
 ---
 
 ## Download & Quick Start
 
-### Option 1: Direct Download (Apple Silicon)
+### Option 1: Direct Download (Universal — Apple Silicon & Intel)
 
-1. Download the latest `.dmg` from **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)**.
+1. Download the latest Universal `.dmg` (`DockNest-<version>-universal.dmg`) from **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)**.
 2. If upgrading an existing version, **quit DockNest first** (it automatically restores your native Dock), then drag `DockNest.app` into `/Applications` in Finder and click **Replace**.
 3. Because indie open-source builds are not notarized with a paid Apple Developer ID yet, run once in Terminal before first launch:
    ```bash
    xattr -cr /Applications/DockNest.app
    ```
 
-### Option 2: Build from Source
+### Option 2: Homebrew Cask
+
+Each release ships a ready-to-use `docknest.rb` Cask recipe (also tracked in [`packaging/homebrew/Casks/docknest.rb`](./packaging/homebrew/Casks/docknest.rb)):
+
+```bash
+brew install --cask https://github.com/Yueyuyu/DockNest/releases/latest/download/docknest.rb
+```
+
+### Option 3: Build from Source
 
 No 15 GB Xcode download needed — macOS **Command Line Tools** (`xcode-select --install`) is all you need.
 
@@ -112,8 +120,8 @@ sleep 1
 rm -rf /Applications/DockNest.app
 cp -R dist/DockNest.app /Applications/DockNest.app
 
-# (Optional) Build distributable DMG
-./scripts/build_dmg.sh
+# (Optional) Build distributable Universal DMG (Apple Silicon + Intel)
+DOCKNEST_UNIVERSAL=1 ./scripts/build_dmg.sh
 
 # Launch DockNest
 open /Applications/DockNest.app
@@ -124,6 +132,8 @@ open /Applications/DockNest.app
 ## Permissions & Safety Guarantee
 
 - **Accessibility Permission (Read-Only)**: Used exclusively on-device to read `AXStatusLabel` unread counts from `com.apple.dock` (still readable even while native Dock auto-hide is enabled).
+- **Automation Permission (Optional, One-Time)**: Used with macOS `System Events` so Dock takeover & restore glide smoothly with zero `killall Dock` desktop stutter; if declined, automatically falls back to `CFPreferences` + Dock restart.
+- **Screen Recording Permission (Optional, Off by Default)**: Never requested unless you explicitly enable **Hover Window Previews** in Settings. Without it, window preview degrades gracefully to clean title cards.
 - **Zero Risk to Your Native Dock**: DockNest never deletes or mutates your native Dock's `persistent-apps`. Takeover toggles macOS's built-in `autohide` preference, verifies read-back on restore, and automatically restores your exact original settings whenever you click **Restore Native Dock** or quit DockNest.
 - **Manual Recovery Command** (in case of forced crash/power loss):
   ```bash
@@ -145,28 +155,34 @@ DockNest/
 │   ├── Models/FolderModels.swift            # Resilient Codable config, popover styles & glass tints
 │   ├── Services/
 │   │   ├── AppCatalog.swift                 # Recursive app discovery (incl. Utilities) & icon cache
-│   │   ├── BadgeMonitor.swift               # Background serial AX badge reader & Dock state store
+│   │   ├── BadgeMonitor.swift               # Background AX polling, Focus Profiles, hotkey cycling & backup
 │   │   ├── DockPersistenceManager.swift     # Read-only native Dock app order inspector
-│   │   ├── NativeDockTakeoverManager.swift  # Serialized takeover & read-back verified restore
-│   │   └── LaunchAtLoginManager.swift       # Native SMAppService login item integration
+│   │   ├── GlobalHotKeyManager.swift        # Official Carbon global hotkeys (⌥M / ⌥F)
+│   │   ├── LaunchAtLoginManager.swift       # Native SMAppService login item integration
+│   │   ├── NativeDockTakeoverManager.swift  # Zero-restart System Events takeover & verified CFPreferences fallback
+│   │   ├── UpdateCheckerService.swift       # Native GitHub Releases SemVer + SHA-256 updater
+│   │   └── WindowPreviewService.swift       # Opt-in ScreenCaptureKit live window preview backend
 │   └── UI/
-│       ├── CustomDockController.swift       # Floating panel layout & visibleFrame anti-overlap guard
-│       ├── CustomDockView.swift             # 120fps physics drag-to-reorder Liquid Glass Dock
+│       ├── CustomDockController.swift       # Multi-display, fullscreen auto-hide, click-through & smooth glide
+│       ├── CustomDockView.swift             # 120fps physics drag, iOS merge, file drop & rich context menus
 │       ├── DockTileRenderer.swift           # Cached 2x2 live thumbnail & SF Symbol cover renderer
-│       ├── FolderPanelController.swift      # Caret-anchored floating folder popover controller
-│       ├── FolderPopoverView.swift          # Smart Grid & Horizontal Capsule dual-style popover
+│       ├── FolderPanelController.swift      # Caret-anchored floating folder popover & hover-open bridge
+│       ├── FolderPopoverView.swift          # Smart Grid & Horizontal Capsule dual-style popover + file drop
 │       ├── LiquidGlassControls.swift        # Custom toggles, steppers, slider, tooltips & popovers
 │       ├── OnboardingView.swift             # First-launch guided setup preserving existing folders
-│       ├── StudioView.swift                 # Adaptive Liquid Glass Studio & independent settings
-│       └── StudioWindowController.swift     # Borderless frosted glass window host
+│       ├── StudioView.swift                 # Adaptive Liquid Glass Studio, live popover preview & settings
+│       ├── StudioWindowController.swift     # Borderless frosted glass window host
+│       └── WindowPreviewPanelController.swift # Floating live window thumbnail preview card
+├── packaging/homebrew/Casks/docknest.rb     # Homebrew Cask formula
 ├── scripts/
 │   ├── generate_app_icon.swift              # CoreGraphics generator for Crystal Glass logo & .icns
+│   ├── generate_homebrew_cask.sh            # Live SHA-256 Homebrew Cask generator
 │   ├── setup_dev_cert.sh                    # One-time local code-signing cert setup
-│   ├── build_app.sh                         # Release build + bundle + code-sign
-│   ├── build_dmg.sh                         # Distributable DMG packager + hdiutil verify
+│   ├── build_app.sh                         # Release build (native or Universal arm64+x86_64) + sign
+│   ├── build_dmg.sh                         # Distributable Universal DMG packager + hdiutil verify
 │   ├── verify.sh                            # Zero-dependency regression test runner
-│   └── verify_regression.swift              # Isolated regression suite covering core invariants
-└── .github/workflows/release.yml            # macos-26 CI verification & automated Release DMG builder
+│   └── verify_regression.swift              # 12-check isolated regression suite covering core invariants
+└── .github/workflows/release.yml            # macos-26 CI verification & Universal Release DMG + Cask builder
 ```
 
 ## License

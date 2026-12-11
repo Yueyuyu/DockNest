@@ -39,16 +39,18 @@
 
 ## 주요 기능
 
-- **실행 중인 앱 완벽 통합**：폴더에 넣은 메신저 앱(KakaoTalk, Slack, Discord, Telegram, WeChat 등)은 실행 중에도 Dock에 중복 표시되지 않고 **단 1칸**만 차지합니다.
-- **2×2 실시간 썸네일 & 백그라운드 배지 엔진**：폴더를 열지 않고도 어느 앱에 새 메시지가 왔는지 즉시 확인하며, 일시적인 AX 읽기 실패 시에도 기존 미확인 수를 유지합니다.
-- **120fps 물리 드래그 순서 변경**：폴더와 일반 앱을 Dock 위에서 자유롭게 드래그해 정렬할 수 있으며, 아이콘 캐싱과 배경 분리로 깜빡임이 없습니다.
-- **4중 겹침 방지 & 검증된 원복 보장**：안전 미리보기 시작, `1000s` 자동 숨김 지연, `visibleFrame` 겹침 방지 가드 및 종료 시 읽기 검증 복원을 지원합니다.
-- **복원력 있는 설정 & 하위 폴더 앱 탐색**：알 수 없는 설정값은 안전하게 폴백하고 손상된 설정 파일은 원본을 보존합니다. `/System/Applications/Utilities/Terminal.app` 등 유틸리티 앱도 자동 검색합니다.
-- **4개 국어 기본 내장**：앱 내에서 **한국어 / English / 简体中文 / 日本語** 즉시 전환.
+- **실행 중인 앱 완벽 통합 & iOS 스타일 드래그 병합**：폴더에 넣은 메신저(카카오톡, Slack, Discord, 텔레그램 등)는 실행 중에도 Dock에 중복 표시되지 않고 **단 1칸**만 차지합니다. 드래그 유지로 폴더 병합/생성, 팝오버 밖으로 꺼내기, 파일 드래그 열기/휴지통 이동까지 지원합니다.
+- **2×2 실시간 배지 & 전역 단축키(`⌥M` / `⌥F`)**：`⌥M`으로 최신 미확인 앱으로 즉시 이동·순환하고, `⌥F`로 대표 폴더를 바로 여닫습니다.
+- **재시작 없는 전환 · 전체 화면 자동 숨김 · 다중 디스플레이**：공식 `System Events`로 `killall Dock` 버벅임 없이 전환하며 투명 여백 클릭 투과를 지원합니다. 전체 화면 자동 숨김, 마우스 추적 멀티 모니터, 집중 프로필(Focus Profiles), 선택형 `ScreenCaptureKit` 창 미리보기(기본 꺼짐), 로그인 시 조용히 시작, 설정 JSON 백업/복원 및 SHA-256 검증 업데이트 확인을 제공합니다.
+- **Universal(Apple Silicon + Intel) & 4개 국어 지원**：**한국어 / English / 简体中文 / 日本語** 즉시 전환.
 
 ## 다운로드 및 빌드
 
-- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 에서 최신 `.dmg`를 다운로드한 뒤, 기존 버전이 실행 중이면 먼저 종료하고 Finder에서 `/Applications`로 드래그해 **「대치」** 를 선택하세요. 첫 실행 전 `xattr -cr /Applications/DockNest.app` 을 실행하세요.
+- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 에서 Universal `.dmg`(Apple Silicon · Intel 겸용)를 다운로드하거나 Homebrew Cask로 설치할 수 있습니다：
+  ```bash
+  brew install --cask https://github.com/Yueyuyu/DockNest/releases/latest/download/docknest.rb
+  ```
+- 첫 실행 전 필요 시 `xattr -cr /Applications/DockNest.app` 을 실행하세요.
 
 소스에서 직접 빌드하는 경우:
 

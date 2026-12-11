@@ -39,16 +39,18 @@
 
 ## 主な特徴
 
-- **起動中アプリを本当にフォルダへ統合**：フォルダに入れたチャットアプリ（LINE / Slack / Discord / WeChat など）は起動中でもメイン Dock に重複表示されず、**1 枠だけ**に収まります。
-- **2×2 ライブサムネイル＋バックグラウンド未読同期**：フォルダを開かずにどのアプリに新着があるか一目で把握。AX 取得はバックグラウンド直列キューで実行され、一時的な読み取り失敗時も未読数を保持します。
-- **120fps 物理ドラッグ並び替え**：フォルダとアプリを Dock 上で自由に混在ドラッグ可能。アイコンの完全キャッシュと背景分離によりチラつきゼロ。
-- **4 層オーバーラップ防止＆検証付き完全復元**：プレビュー開始、`1000s` 自動非表示遅延、`visibleFrame` 保護、終了時の書き込み＋読み戻し検証で純正 Dock を安全に復元します。
-- **設定耐障害＆サブディレクトリ探索**：未知フィールドは安全にフォールバックし破損ファイルも保護。`/System/Applications/Utilities/Terminal.app` なども自動検出します。
-- **4 言語ネイティブ対応**：**日本語 / English / 简体中文 / 한국어** をアプリ内で即座に切替。
+- **起動中アプリを完全統合＆iOS 風ドラッグ統合**：フォルダに入れたチャットアプリ（LINE / Slack / Discord / メッセージ等）は起動中でもメイン Dock に重複表示されず **1 枠** に収約。ドラッグ長押し統合・ポップオーバーからの戻し・ファイルドラッグ＆ドロップにも対応。
+- **2×2 ライブ未読＋グローバルショートカット（`⌥M` / `⌥F`）**：`⌥M` で最新未読アプリへ即ジャンプ＆巡回、`⌥F` で代表フォルダを一発開閉。
+- **再起動ゼロ切替・フルスクリーン自動非表示・マルチディスプレイ**：公式 `System Events` で `killall Dock` なしに滑らか切替（周囲透明域クリック透過付き）。全画面時の自動退避・マウス追従マルチディスプレイ・フォーカスプロファイル・任意オンの `ScreenCaptureKit` ウインドウプレビュー・ログイン時サイレント起動・設定 JSON バックアップ・SHA-256 検証付きアップデート確認を搭載。
+- **Universal（Apple Silicon + Intel）＆ 4 言語対応**：**日本語 / English / 简体中文 / 한국어** をアプリ内で即座に切替。
 
 ## ダウンロード＆ビルド
 
-- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** から最新の `.dmg` をダウンロードし、旧版が起動中なら先に終了してから Finder で `/Applications` へドラッグし **「置き換える」** を選択してください。初回起動前に `xattr -cr /Applications/DockNest.app` を実行してください。
+- **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** から Universal 版 `.dmg`（Apple Silicon / Intel 両対応）をダウンロードするか、Homebrew Cask でインストールできます：
+  ```bash
+  brew install --cask https://github.com/Yueyuyu/DockNest/releases/latest/download/docknest.rb
+  ```
+- 初回起動前に必要に応じて `xattr -cr /Applications/DockNest.app` を実行してください。
 
 ソースからビルドする場合：
 

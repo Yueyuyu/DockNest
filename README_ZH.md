@@ -13,7 +13,7 @@
   <a href="https://github.com/Yueyuyu/DockNest/releases/latest">
     <img src="https://img.shields.io/github/v/release/Yueyuyu/DockNest?style=flat-square&color=007AFF&label=立即下载" alt="下载最新版" />
   </a>
-  <img src="https://img.shields.io/badge/macOS-13.0%2B-007AFF?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+" />
+  <img src="https://img.shields.io/badge/macOS-13.0%2B%20(Universal)-007AFF?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+ Universal" />
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9+" />
   <img src="https://img.shields.io/badge/License-MIT-34C759?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/多语言-中文%20%7C%20EN%20%7C%20日本語%20%7C%20한국어-5856D6?style=flat-square" alt="多语言" />
@@ -65,28 +65,36 @@ macOS 原生程序坞不支持像 iPhone 一样把微信、QQ、企业微信、�
 
 ## 核心亮点
 
-- **真正折叠运行中的应用**：收进文件夹的软件，无论是否正在运行，主程序坞上彻底不再重复占格。
-- **2×2 实时缩略图 + 后台红点引擎**：不用点开文件夹，看 2×2 缩略图哪一格亮起红点就能分辨是谁来了消息；AX 红点轮询运行在独立后台串行队列，遇到系统暂时不可读时自动保留最近一次有效未读数，既不丢红点也不误跳动。
-- **双弹窗样式 + 一体成型指向角**：支持「自适应宫格」与「横向胶囊」一键切换，底部小尖角自动瞄准所点文件夹图标，大文件夹支持中间独立滚动。
-- **120fps 物理拖动排序**：彻底告别系统拖放鬼影，支持文件夹与常驻应用在程序坞上自由混排、全内存图标缓存与零闪烁玻璃背景。
-- **四层防重叠 & 回读校验无损还原**：接管使用 `1000` 秒隐藏延迟杜绝底部悬停顶出原生 Dock，结合 `visibleFrame` 几何护栏与实时 `autohide` 校对杜绝重叠；恢复时写入并回读验证原始键存在性与完整浮点延迟，退出应用自动 100% 恢复原生程序坞。
-- **配置容错 & 深度应用扫描**：未知枚举字段按字段安全回退不丢分类，损坏的 `config.json` 原件只读保护并支持一键备份恢复；应用扫描支持递归子目录（如 `/System/Applications/Utilities/终端`），遇到 `.app` 即停止向下遍历。
-- **纯本地零联网**：单进程运行、不修改任何第三方应用包、零数据上报。
+- **真正折叠运行中的应用 & 类 iOS 拖放合并/移出**：收进文件夹的软件无论是否运行都不再在主程序坞重复占格；支持在程序坞上拖放应用悬停合并进文件夹或新建文件夹，也支持从弹窗拖回底部主栏。
+- **2×2 实时红点 + 全局快捷键直达（`⌥M` / `⌥F`）**：看 2×2 缩略图小红点一眼分辨谁来了消息，后台串行 AX 轮询遇到临时异常自动保底不丢数；随时按 **`⌥M`** 秒切（并轮切）最新有红点的应用，按 **`⌥F`** 一键展开首推文件夹。
+- **双弹窗样式 + 工作台实时预览 + 悬停自动展开**：支持「自适应宫格」与「横向胶囊」自由切换，工作台内置实时形变预览舞台；可选开启鼠标悬停自动展开文件夹。
+- **零重启平滑接管、全屏避让与多显示器**：优先通过苹果官方 `System Events` 零重启切换原生程序坞（不再 `killall Dock` 卡顿台前调度），透明阴影区自动点击穿透；支持 **始终显示 / 全屏自动避让 / 智能自动隐藏** 与 **固定主屏 / 跟随鼠标 / 指定显示器**。
+- **专注场景、文件拖拽与可选窗口预览**：支持「工作专注 / 下班免打扰」等 Focus Profiles 按场景隐藏或静音工作分组（隐藏后运行中应用不泄漏回主栏）；支持拖文件到应用打开、拖进废纸篓或悬停文件夹自动弹开；可选开启基于 `ScreenCaptureKit` 的悬停窗口缩略图预览（默认关闭，不额外弹窗要权限）。
+- **开机静默自启、配置备份与原生更新校验**：原生 `SMAppService` 开机自启 + 静默启动、版本化 JSON 一键导出/导入（导入前自动备份旧配置）、配置容错与深度应用扫描，以及内置 GitHub Releases 自动校验 SHA-256 更新下载器。
+- **隐私克制**：单进程、零遥测上报、绝不篡改第三方应用包——仅在你主动点击「检查更新」时联网请求 GitHub Releases。
 
 ---
 
 ## 下载与安装
 
-### 方式一：直接下载安装包（Apple Silicon）
+### 方式一：直接下载通用安装包（Universal — 支持 Apple Silicon 与 Intel）
 
-1. 前往 **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 下载最新的 `.dmg` 安装包。
+1. 前往 **[GitHub Releases](https://github.com/Yueyuyu/DockNest/releases/latest)** 下载最新的通用安装包（`DockNest-<版本>-universal.dmg`）。
 2. 如已安装旧版，请先**退出正在运行的 DockNest**（会自动恢复原生程序坞）；双击打开 `.dmg` 并将 `DockNest.app` 拖入 `/Applications`（应用程序），访达弹窗时点击 **替换（Replace）**。
 3. 个人开源版暂未购买 Apple 付费公证证书，首次打开前请在终端执行一次即可：
    ```bash
    xattr -cr /Applications/DockNest.app
    ```
 
-### 方式二：本地源码一键编译
+### 方式二：Homebrew Cask 安装
+
+每个 Release 均自动附带匹配当前 SHA-256 的 `docknest.rb`（仓库内同步维护于 [`packaging/homebrew/Casks/docknest.rb`](./packaging/homebrew/Casks/docknest.rb)）：
+
+```bash
+brew install --cask https://github.com/Yueyuyu/DockNest/releases/latest/download/docknest.rb
+```
+
+### 方式三：本地源码一键编译
 
 无需下载十几 GB 的 Xcode，只需 macOS 自带的 **Command Line Tools**（`xcode-select --install`）：
 
@@ -110,8 +118,8 @@ sleep 1
 rm -rf /Applications/DockNest.app
 cp -R dist/DockNest.app /Applications/DockNest.app
 
-#（可选）打包标准安装包 DMG
-./scripts/build_dmg.sh
+#（可选）打包双架构 Universal 通用安装包 DMG
+DOCKNEST_UNIVERSAL=1 ./scripts/build_dmg.sh
 
 # 启动 DockNest
 open /Applications/DockNest.app
@@ -122,6 +130,8 @@ open /Applications/DockNest.app
 ## 权限说明与安全兜底
 
 - **辅助功能权限（只读）**：仅用于在本机读取 `com.apple.dock` 的 `AXStatusLabel` 未读红点数（系统原生 Dock 开启自动隐藏后依然实时可读）。
+- **自动化权限（可选，仅首次询问一次）**：用于通过 `System Events` 实现零重启平滑切换原生程序坞；若拒绝会自动回退到 `CFPreferences` + 重启 Dock 模式。
+- **屏幕录制权限（可选，默认关闭）**：仅当你主动在设置中开启「悬停窗口缩略图预览」后才会使用；未授权时自动降级为窗口标题卡片，绝不强求。
 - **绝不删改你的原生程序坞图标**：接管模式仅开启系统自带的 `autohide`，恢复时通过写入回读校验确保还原成功，点击「恢复系统原生程序坞」或退出 `DockNest` 时会自动 100% 还原你原本的设置。
 - **极端情况一键兜底命令**（如强制断电/强杀进程未还原）：
   ```bash
