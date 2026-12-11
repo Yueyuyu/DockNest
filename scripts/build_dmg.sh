@@ -16,20 +16,39 @@ if [[ -z "${VERSION}" ]]; then
   exit 1
 fi
 
-ARCH="$(uname -m)"
+UNIVERSAL="${DOCKNEST_UNIVERSAL:-0}"
 DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 DMG_STAGING="${DIST_DIR}/dmg_staging"
-DMG_PATH="${DIST_DIR}/${APP_NAME}-${VERSION}-${ARCH}.dmg"
 
 BUILT_VERSION=""
+BUILT_ARCH_INFO=""
 if [[ -f "${APP_BUNDLE}/Contents/Info.plist" ]]; then
   BUILT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_BUNDLE}/Contents/Info.plist" 2>/dev/null || true)"
 fi
-
-if [[ ! -d "${APP_BUNDLE}" || "${BUILT_VERSION}" != "${VERSION}" ]]; then
-  DOCKNEST_VERSION="${VERSION}" "${ROOT_DIR}/scripts/build_app.sh"
+if [[ -f "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" ]]; then
+  BUILT_ARCH_INFO="$(lipo -info "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" 2>/dev/null || true)"
 fi
+
+NEEDS_BUILD=0
+if [[ ! -d "${APP_BUNDLE}" || "${BUILT_VERSION}" != "${VERSION}" ]]; then
+  NEEDS_BUILD=1
+elif [[ "${UNIVERSAL}" == "1" && ( "${BUILT_ARCH_INFO}" != *"arm64"* || "${BUILT_ARCH_INFO}" != *"x86_64"* ) ]]; then
+  NEEDS_BUILD=1
+fi
+
+if [[ "${NEEDS_BUILD}" == "1" ]]; then
+  DOCKNEST_VERSION="${VERSION}" DOCKNEST_UNIVERSAL="${UNIVERSAL}" "${ROOT_DIR}/scripts/build_app.sh"
+  BUILT_ARCH_INFO="$(lipo -info "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}")"
+fi
+
+if [[ "${BUILT_ARCH_INFO}" == *"arm64"* && "${BUILT_ARCH_INFO}" == *"x86_64"* ]]; then
+  ARCH_LABEL="universal"
+else
+  ARCH_LABEL="$(uname -m)"
+fi
+
+DMG_PATH="${DIST_DIR}/${APP_NAME}-${VERSION}-${ARCH_LABEL}.dmg"
 
 echo "==> Creating DMG at ${DMG_PATH}..."
 rm -rf "${DMG_STAGING}" "${DMG_PATH}"

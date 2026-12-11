@@ -41,15 +41,20 @@ jobs:
           chmod +x scripts/verify.sh
           ./scripts/verify.sh
 
-      - name: Build DockNest.app & DMG
+      - name: Build Universal DockNest.app & DMG (Apple Silicon + Intel)
         env:
           DOCKNEST_VERSION: ${{ steps.ver.outputs.version }}
+          DOCKNEST_UNIVERSAL: "1"
           DOCKNEST_SIGN_IDENTITY: '-'
         run: |
-          chmod +x scripts/build_app.sh scripts/build_dmg.sh
+          chmod +x scripts/build_app.sh scripts/build_dmg.sh scripts/generate_homebrew_cask.sh
           ./scripts/build_app.sh
           codesign --verify --deep --strict dist/DockNest.app
+          lipo -info dist/DockNest.app/Contents/MacOS/DockNest
           ./scripts/build_dmg.sh
+          DMG_FILE="$(ls dist/DockNest-*.dmg | head -n 1)"
+          DMG_SHA="$(shasum -a 256 "${DMG_FILE}" | awk '{print $1}')"
+          ./scripts/generate_homebrew_cask.sh "${DOCKNEST_VERSION}" "${DMG_SHA}" "universal" "dist/docknest.rb"
 
       - name: Prepare Release Notes
         id: notes
@@ -75,11 +80,13 @@ jobs:
             echo "has_custom_notes=false" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: Upload DMG Artifact
+      - name: Upload DMG & Homebrew Cask Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DockNest-${{ steps.ver.outputs.version }}-dmg
-          path: dist/DockNest-*.dmg
+          name: DockNest-${{ steps.ver.outputs.version }}-universal-dmg
+          path: |
+            dist/DockNest-*.dmg
+            dist/docknest.rb
           if-no-files-found: error
 
       - name: Publish Release (Multilingual Notes)
@@ -90,6 +97,7 @@ jobs:
           body_path: ${{ steps.notes.outputs.body_path }}
           files: |
             dist/DockNest-*.dmg
+            dist/docknest.rb
 
       - name: Publish Release (Auto-Generated Notes Fallback)
         if: startsWith(github.ref, 'refs/tags/v') && steps.notes.outputs.has_custom_notes != 'true'
@@ -99,3 +107,4 @@ jobs:
           generate_release_notes: true
           files: |
             dist/DockNest-*.dmg
+            dist/docknest.rb

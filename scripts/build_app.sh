@@ -16,6 +16,7 @@ if [[ -z "${VERSION}" ]]; then
   exit 1
 fi
 
+UNIVERSAL="${DOCKNEST_UNIVERSAL:-0}"
 BUNDLE_ID="dev.docknest.app"
 DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
@@ -28,13 +29,28 @@ swift "${ROOT_DIR}/scripts/generate_app_icon.swift" \
   "${ROOT_DIR}/docs/logo.png" \
   "${DIST_DIR}/AppIcon.icns"
 
-echo "==> Building ${APP_NAME} v${VERSION} (release)..."
-swift build -c release
+if [[ "${UNIVERSAL}" == "1" ]]; then
+  echo "==> Building ${APP_NAME} v${VERSION} (release, Universal arm64 + x86_64)..."
+  swift build -c release --arch arm64 --arch x86_64
+  BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/${APP_NAME}"
+else
+  echo "==> Building ${APP_NAME} v${VERSION} (release, native $(uname -m))..."
+  swift build -c release
+  BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+fi
 
-BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
 if [[ ! -f "${BIN_PATH}" ]]; then
   echo "Error: compiled binary not found at ${BIN_PATH}"
   exit 1
+fi
+
+ARCH_INFO="$(lipo -info "${BIN_PATH}")"
+echo "    Binary architectures: ${ARCH_INFO}"
+if [[ "${UNIVERSAL}" == "1" ]]; then
+  if [[ "${ARCH_INFO}" != *"arm64"* || "${ARCH_INFO}" != *"x86_64"* ]]; then
+    echo "Error: expected Universal binary (arm64 + x86_64), got: ${ARCH_INFO}"
+    exit 1
+  fi
 fi
 
 echo "==> Assembling ${APP_BUNDLE}..."
@@ -78,6 +94,8 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>DockNest uses System Events to smoothly show and hide the macOS Dock without restarting it.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>DockNest uses Screen Recording only when you opt in to live hover window thumbnail previews.</string>
     <key>NSSupportsAutomaticTermination</key>
     <false/>
 </dict>

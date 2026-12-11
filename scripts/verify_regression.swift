@@ -77,6 +77,13 @@ private func assertTrue(_ cond: Bool, _ msg: String) {
     }
 }
 
+private func assertEqual<T: Equatable>(_ actual: T, _ expected: T, _ msg: String) {
+    if actual != expected {
+        fputs("FAIL: \(msg) (actual=\(actual), expected=\(expected))\n", stderr)
+        exit(1)
+    }
+}
+
 private func makeTempDir() -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DockNestVerify-\(UUID().uuidString)", isDirectory: true)
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -180,7 +187,7 @@ private func runAllChecks() {
         assertTrue(cfController.restoreNativeDockSync(), "CFPreferences restoreNativeDockSync should succeed")
         assertTrue(cfBackend.read(key: "autohide") == .missing, "CFPreferences restore must delete originally absent autohide key")
         assertTrue(cfBackend.read(key: "autohide-delay") == .value("0.1234"), "CFPreferences restore must preserve exact 0.1234 delay")
-        print("PASS [1/7]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
+        print("PASS [1/12]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
     }
 
     // ---------------------------------------------------------
@@ -255,7 +262,7 @@ private func runAllChecks() {
         )
         assertTrue(FileManager.default.fileExists(atPath: missingURL.path), "missing config file should initialize on disk")
         assertTrue(store3.config.folders.count == 1, "missing config seeds suggested folder")
-        print("PASS [2/7]: Config resilient decoding, missing-only init & corrupted file protection")
+        print("PASS [2/12]: Config resilient decoding, missing-only init & corrupted file protection")
     }
 
     // ---------------------------------------------------------
@@ -303,7 +310,7 @@ private func runAllChecks() {
         )
         freshStore.completeOnboarding(initialFolders: [FolderGroupConfig.makeDefault(name: "我的通讯")])
         assertTrue(freshStore.config.folders.count == 1 && freshStore.config.folders[0].name == "我的通讯", "fresh untouched seed should cleanly become wizard folder")
-        print("PASS [3/7]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
+        print("PASS [3/12]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
     }
 
     // ---------------------------------------------------------
@@ -391,7 +398,7 @@ private func runAllChecks() {
             liveNativeAutohide: false
         )
         assertTrue(!store.config.takeoverNativeDock, "takeoverNativeDock must auto-sync to false when native Dock is visible")
-        print("PASS [4/7]: Badge failure retention, zero false bounce, background polling & anti-overlap sync")
+        print("PASS [4/12]: Badge failure retention, zero false bounce, background polling & anti-overlap sync")
     }
 
     // ---------------------------------------------------------
@@ -453,7 +460,7 @@ private func runAllChecks() {
             assertTrue(docHeight > clipHeight, "18-app document height (\(docHeight)) should exceed viewport (\(clipHeight)) for vertical scrolling")
         }
         window.close()
-        print("PASS [5/7]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
+        print("PASS [5/12]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
     }
 
     // ---------------------------------------------------------
@@ -495,7 +502,7 @@ private func runAllChecks() {
         let ids = Set(fixtureApps.map { $0.bundleIdentifier })
         assertTrue(ids.contains("com.verify.outer"), "must discover app inside subdirectory")
         assertTrue(!ids.contains("com.verify.inner"), "must NOT descend inside .app package to discover nested helper apps")
-        print("PASS [6/7]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
+        print("PASS [6/12]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
     }
 
     // ---------------------------------------------------------
@@ -523,7 +530,242 @@ private func runAllChecks() {
             CustomDockController.shouldCaptureMouse(point: NSPoint(x: 600, y: 110), capsuleScreenRect: capsule, isDragging: true),
             "active drag gesture must keep capturing mouse even above capsule"
         )
-        print("PASS [7/7]: CustomDockController click-through outside visible glass capsule verified")
+        print("PASS [7/12]: CustomDockController click-through outside visible glass capsule verified")
+    }
+
+    // ---------------------------------------------------------
+    // 8. Focus Profiles: hide folders without leaking apps to main Dock & mute bounce
+    // ---------------------------------------------------------
+    do {
+        let cfgURL = tempRoot.appendingPathComponent("profiles_config.json")
+        let workFolder = FolderGroupConfig.makeDefault(
+            name: "Work Chat",
+            apps: [StoredAppEntry(bundleIdentifier: "com.test.workchat", name: "WorkChat", appPath: "/System/Applications/Notes.app")]
+        )
+        let personalFolder = FolderGroupConfig.makeDefault(
+            name: "Personal",
+            apps: [StoredAppEntry(bundleIdentifier: "com.test.personal", name: "Personal", appPath: "/System/Applications/Mail.app")]
+        )
+        let offWork = FocusProfile(
+            name: "Off-Work",
+            symbolName: "moon.stars.fill",
+            hiddenFolderIDs: [workFolder.id],
+            mutedFolderIDs: [workFolder.id, personalFolder.id]
+        )
+        var initial = DockNestAppConfig.empty
+        initial.hasCompletedOnboarding = true
+        initial.folders = [workFolder, personalFolder]
+        initial.focusProfiles = [offWork]
+        try! JSONEncoder().encode(initial).write(to: cfgURL)
+
+        let runningApps = [
+            RunningAppInfo(bundleIdentifier: "com.test.workchat", bundleURL: URL(fileURLWithPath: "/System/Applications/Notes.app"), localizedName: "WorkChat"),
+            RunningAppInfo(bundleIdentifier: "com.test.personal", bundleURL: URL(fileURLWithPath: "/System/Applications/Mail.app"), localizedName: "Personal")
+        ]
+        let store = DockNestStore(
+            configFileURL: cfgURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { runningApps }
+        )
+
+        assertEqual(store.visibleFolders.count, 2, "all folders visible by default")
+        store.setActiveProfile(offWork.id)
+        assertEqual(store.visibleFolders.count, 1, "Off-Work profile must hide Work Chat folder")
+        assertEqual(store.visibleFolders[0].id, personalFolder.id, "Personal folder stays visible")
+        assertTrue(!store.dockMainEntries.contains(where: { $0.id == "folder:\(workFolder.id)" }), "hidden folder must not appear on main Dock")
+        assertTrue(!store.dockRunningApps.contains(where: { $0.bundleIdentifier == "com.test.workchat" }), "hidden folder's running apps must NOT spill back onto main Dock")
+
+        // Badge arrives on muted personal folder -> must NOT trigger bounce
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(byBundleID: ["com.test.personal": "4"], byTitle: [:])),
+            nativePinnedPaths: [],
+            runningApps: runningApps
+        )
+        assertTrue(store.bouncingFolderID == nil, "muted folder in Focus Profile must NOT bounce")
+
+        store.setActiveProfile(nil)
+        assertEqual(store.visibleFolders.count, 2, "switching back to All restores both folders")
+        print("PASS [8/12]: Focus Profiles hide folders without leaking apps & respect per-profile mute")
+    }
+
+    // ---------------------------------------------------------
+    // 9. Global Hotkey Unread Recency & Cycling
+    // ---------------------------------------------------------
+    do {
+        let cfgURL = tempRoot.appendingPathComponent("hotkey_unread.json")
+        let folderA = FolderGroupConfig.makeDefault(
+            name: "Chat A",
+            apps: [
+                StoredAppEntry(bundleIdentifier: "com.test.app1", name: "App1", appPath: "/System/Applications/Notes.app"),
+                StoredAppEntry(bundleIdentifier: "com.test.app2", name: "App2", appPath: "/System/Applications/Mail.app")
+            ]
+        )
+        var initial = DockNestAppConfig.empty
+        initial.hasCompletedOnboarding = true
+        initial.folders = [folderA]
+        try! JSONEncoder().encode(initial).write(to: cfgURL)
+
+        let store = DockNestStore(
+            configFileURL: cfgURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] }
+        )
+
+        // App1 gets unread first
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(byBundleID: ["com.test.app1": "1"], byTitle: [:])),
+            nativePinnedPaths: [],
+            runningApps: []
+        )
+        assertEqual(store.nextUnreadAppToActivate(frontmostBundleID: "com.other")?.bundleIdentifier, "com.test.app1", "first unread app should be selected")
+
+        // App2 gets unread more recently -> should jump to App2 first
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(byBundleID: ["com.test.app1": "1", "com.test.app2": "2"], byTitle: [:])),
+            nativePinnedPaths: [],
+            runningApps: []
+        )
+        assertEqual(store.nextUnreadAppToActivate(frontmostBundleID: "com.other")?.bundleIdentifier, "com.test.app2", "most recent unread app must take priority")
+        // If App2 is already frontmost -> cycles cleanly to App1!
+        assertEqual(store.nextUnreadAppToActivate(frontmostBundleID: "com.test.app2")?.bundleIdentifier, "com.test.app1", "when top unread app is frontmost, hotkey must cycle to next unread app")
+        assertEqual(store.primaryFolderIDForHotKey(), folderA.id, "primary folder hotkey should resolve folder with unread")
+        print("PASS [9/12]: Global hotkey unread recency tracking & multi-app cycling verified")
+    }
+
+    // ---------------------------------------------------------
+    // 10. iOS-Style Drag Merge & Pop-Out Back to Main Dock
+    // ---------------------------------------------------------
+    do {
+        let cfgURL = tempRoot.appendingPathComponent("ios_merge.json")
+        var initial = DockNestAppConfig.empty
+        initial.hasCompletedOnboarding = true
+        initial.folders = []
+        initial.dockItemOrder = ["app:com.apple.Notes", "app:com.apple.mail", "app:com.apple.Calculator"]
+        try! JSONEncoder().encode(initial).write(to: cfgURL)
+
+        let store = DockNestStore(
+            configFileURL: cfgURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] }
+        )
+
+        // Merge two apps into a brand-new folder in place
+        let merged = store.createFolderMergingApps(
+            first: StoredAppEntry(bundleIdentifier: "com.apple.Notes", name: "Notes", appPath: "/System/Applications/Notes.app"),
+            second: StoredAppEntry(bundleIdentifier: "com.apple.mail", name: "Mail", appPath: "/System/Applications/Mail.app"),
+            targetAppKey: "app:com.apple.Notes"
+        )
+        assertEqual(store.config.folders.count, 1, "merging two apps creates 1 folder")
+        assertEqual(merged.apps.count, 2, "merged folder contains both apps")
+        assertEqual(store.config.dockItemOrder.first, "folder:\(merged.id)", "merged folder replaces target slot in dockItemOrder")
+
+        // Drag a 3rd app into that existing folder
+        store.moveAppIntoFolder(bundleIdentifier: "com.apple.Calculator", name: "Calculator", appPath: "/System/Applications/Calculator.app", folderID: merged.id)
+        assertEqual(store.config.folders[0].apps.count, 3, "moving 3rd app into folder updates count to 3")
+        assertTrue(!store.config.dockItemOrder.contains("app:com.apple.Calculator"), "merged app key removed from main dock order")
+
+        // Pop an app back out to main Dock
+        store.moveAppOutToMainDock(bundleIdentifier: "com.apple.mail", fromFolderID: merged.id)
+        assertEqual(store.config.folders[0].apps.count, 2, "pop-out removes app from folder")
+        print("PASS [10/12]: iOS-style app-to-app merge, app-to-folder drop & pop-out back to Dock verified")
+    }
+
+    // ---------------------------------------------------------
+    // 11. Multi-Monitor Display Strategy & Fullscreen Auto-Hide State Machine
+    // ---------------------------------------------------------
+    do {
+        let d1 = DisplayDescriptor(id: 101, name: "Built-in", frame: NSRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 944), isPrimary: true)
+        let d2 = DisplayDescriptor(id: 202, name: "Studio Display", frame: NSRect(x: 1512, y: 0, width: 2560, height: 1440), visibleFrame: NSRect(x: 1512, y: 0, width: 2560, height: 1415), isPrimary: false)
+
+        assertEqual(CustomDockController.resolveTargetDisplay(mode: .primaryScreen, preferredDisplayID: 202, mouseLocation: NSPoint(x: 2000, y: 400), displays: [d1, d2])?.id, 101, "primaryScreen must pick primary display")
+        assertEqual(CustomDockController.resolveTargetDisplay(mode: .followMouse, preferredDisplayID: nil, mouseLocation: NSPoint(x: 2000, y: 400), displays: [d1, d2])?.id, 202, "followMouse must track pointer display")
+        assertEqual(CustomDockController.resolveTargetDisplay(mode: .specificScreen, preferredDisplayID: 202, mouseLocation: NSPoint(x: 100, y: 100), displays: [d1, d2])?.id, 202, "specificScreen must pick preferred display")
+        assertEqual(CustomDockController.resolveTargetDisplay(mode: .specificScreen, preferredDisplayID: 999, mouseLocation: NSPoint(x: 100, y: 100), displays: [d1, d2])?.id, 101, "disconnected specificScreen must fall back to primary")
+
+        // Auto-hide state machine
+        assertTrue(!CustomDockController.shouldAutoHideDock(mode: .alwaysShow, isFrontmostFullscreenOnTargetScreen: true, isPointerAtBottomRevealEdge: false, isPointerInsideDock: false, isAnyPopoverVisible: false, isDragging: false), "alwaysShow never auto-hides")
+        assertTrue(CustomDockController.shouldAutoHideDock(mode: .autoHideOnFullscreen, isFrontmostFullscreenOnTargetScreen: true, isPointerAtBottomRevealEdge: false, isPointerInsideDock: false, isAnyPopoverVisible: false, isDragging: false), "autoHideOnFullscreen hides when frontmost app is fullscreen")
+        assertTrue(!CustomDockController.shouldAutoHideDock(mode: .autoHideOnFullscreen, isFrontmostFullscreenOnTargetScreen: true, isPointerAtBottomRevealEdge: true, isPointerInsideDock: false, isAnyPopoverVisible: false, isDragging: false), "bottom edge pointer reveals Dock in fullscreen")
+        assertTrue(!CustomDockController.shouldAutoHideDock(mode: .autoHideAlways, isFrontmostFullscreenOnTargetScreen: false, isPointerAtBottomRevealEdge: false, isPointerInsideDock: false, isAnyPopoverVisible: true, isDragging: false), "open popover keeps autoHideAlways Dock visible")
+        assertTrue(CustomDockController.shouldAutoHideDock(mode: .autoHideAlways, isFrontmostFullscreenOnTargetScreen: false, isPointerAtBottomRevealEdge: false, isPointerInsideDock: false, isAnyPopoverVisible: false, isDragging: false), "autoHideAlways hides when pointer away")
+        print("PASS [11/12]: Multi-display selection & fullscreen/auto-hide state machine verified")
+    }
+
+    // ---------------------------------------------------------
+    // 12. Config Export/Import Backup + UpdateChecker SemVer & SHA-256 Parsing
+    // ---------------------------------------------------------
+    do {
+        let cfgURL = tempRoot.appendingPathComponent("export_import.json")
+        let f1 = FolderGroupConfig.makeDefault(name: "Exported Group", theme: .ocean, apps: [
+            StoredAppEntry(bundleIdentifier: "com.test.exp", name: "Exp", appPath: "/System/Applications/Notes.app")
+        ])
+        var orig = DockNestAppConfig.empty
+        orig.hasCompletedOnboarding = true
+        orig.folders = [f1]
+        orig.dockDisplayMode = .followMouse
+        orig.dockVisibilityMode = .autoHideAlways
+        orig.hoverToOpenFolder = true
+        orig.enableWindowPreview = false
+
+        let exportedData = try! ConfigStorage.exportJSON(config: orig, appVersion: "0.5.0")
+        let parsed = try! ConfigStorage.parseImportedJSON(data: exportedData)
+        assertEqual(parsed.folders.count, 1, "exported config round-trips folder count")
+        assertEqual(parsed.folders[0].name, "Exported Group", "exported config preserves folder name")
+        assertEqual(parsed.dockDisplayMode, .followMouse, "exported config preserves display mode")
+        assertEqual(parsed.dockVisibilityMode, .autoHideAlways, "exported config preserves visibility mode")
+        assertTrue(parsed.hoverToOpenFolder && !parsed.enableWindowPreview, "exported config preserves hover & opt-in preview defaults")
+
+        // Reject arbitrary unrelated JSON cleanly
+        var rejectedBadJSON = false
+        do {
+            _ = try ConfigStorage.parseImportedJSON(data: "{\"hello\":\"world\"}".data(using: .utf8)!)
+        } catch {
+            rejectedBadJSON = true
+        }
+        assertTrue(rejectedBadJSON, "unrelated JSON must be rejected on import")
+
+        // Verify store.importConfigData creates pre-import backup
+        try! JSONEncoder().encode(DockNestAppConfig.empty).write(to: cfgURL)
+        let store = DockNestStore(configFileURL: cfgURL, autoStartPolling: false, trustChecker: { true }, badgeReader: { .success(.empty) }, pinnedPathsReader: { [] }, runningAppsProvider: { [] })
+        let importedCount = try! store.importConfigData(exportedData)
+        assertEqual(importedCount, 1, "importConfigData returns imported folder count")
+        let preImportBackups = (try? FileManager.default.contentsOfDirectory(atPath: tempRoot.path))?.filter { $0.hasPrefix("config.pre-import-") } ?? []
+        assertTrue(!preImportBackups.isEmpty, "importConfigData must back up previous config before overwriting")
+
+        // UpdateChecker SemVer & Universal DMG + SHA-256 parsing
+        assertTrue(UpdateCheckerService.isNewer("0.5.0", than: "0.4.10"), "0.5.0 > 0.4.10")
+        assertTrue(UpdateCheckerService.isNewer("v0.5.1", than: "0.5.0"), "v0.5.1 > 0.5.0")
+        assertTrue(!UpdateCheckerService.isNewer("0.5.0", than: "0.5.0"), "equal version is not newer")
+        assertTrue(!UpdateCheckerService.isNewer("0.4.10", than: "0.5.0"), "older version is not newer")
+
+        let mockReleaseJSON = """
+        {
+          "tag_name": "v0.5.1",
+          "html_url": "https://github.com/Yueyuyu/DockNest/releases/tag/v0.5.1",
+          "body": "Notes\\n---\\n### SHA-256 Checksum\\n```text\\nabcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789  DockNest-0.5.1-universal.dmg\\n```",
+          "assets": [
+            {"name": "DockNest-0.5.1-arm64.dmg", "browser_download_url": "https://example.com/arm64.dmg"},
+            {"name": "DockNest-0.5.1-universal.dmg", "browser_download_url": "https://example.com/universal.dmg"}
+          ]
+        }
+        """.data(using: .utf8)!
+        let info = try! UpdateCheckerService.parseReleaseJSON(mockReleaseJSON, hostArch: "arm64")
+        assertEqual(info.version, "0.5.1", "parsed version strips v prefix")
+        assertEqual(info.dmgAssetName, "DockNest-0.5.1-universal.dmg", "must prefer universal DMG over single-arch DMG")
+        assertEqual(info.expectedSHA256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "must extract matching SHA-256 checksum")
+        print("PASS [12/12]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
     }
 
     print("ALL REGRESSION CHECKS PASSED!")
