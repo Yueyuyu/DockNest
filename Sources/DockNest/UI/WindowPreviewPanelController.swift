@@ -106,56 +106,16 @@ private struct WindowPreviewPopoverView: View {
         secondaryInk: Color
     ) -> some View {
         let hovered = state.hoveredWindowID == item.windowID
+        let cardFill: Color = hovered
+            ? (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
+            : (isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.03))
+        let strokeColor: Color = hovered ? Color.accentColor.opacity(0.65) : Color.clear
 
         return VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                if let thumb = item.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: 180, height: 104)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                } else {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.045))
-                        VStack(spacing: 6) {
-                            Image(nsImage: AppCatalog.icon(forAppPath: item.appPath))
-                                .resizable()
-                                .frame(width: 34, height: 34)
-                            Text(item.title)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(secondaryInk)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 10)
-                        }
-                    }
-                    .frame(width: 180, height: 104)
-                }
-
+                windowThumbnailBody(item: item, isDark: isDark, secondaryInk: secondaryInk)
                 if hovered {
-                    HStack(spacing: 5) {
-                        Button(action: { onMinimize(item) }) {
-                            Image(systemName: "minus")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 18, height: 18)
-                                .background(Circle().fill(Color.orange.opacity(0.92)))
-                        }
-                        .buttonStyle(.liquidPlain)
-
-                        Button(action: { onClose(item) }) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 18, height: 18)
-                                .background(Circle().fill(Color.red.opacity(0.92)))
-                        }
-                        .buttonStyle(.liquidPlain)
-                    }
-                    .padding(6)
+                    windowHoverActionButtons(item: item)
                 }
             }
 
@@ -168,15 +128,11 @@ private struct WindowPreviewPopoverView: View {
         .padding(7)
         .background(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(
-                    hovered
-                        ? (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
-                        : (isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.03))
-                )
+                .fill(cardFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(hovered ? Color.accentColor.opacity(0.65) : Color.clear, lineWidth: 1.2)
+                .strokeBorder(strokeColor, lineWidth: 1.2)
         )
         .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .onHover { inside in
@@ -185,6 +141,59 @@ private struct WindowPreviewPopoverView: View {
         .onTapGesture {
             onSelect(item)
         }
+    }
+
+    @ViewBuilder
+    private func windowThumbnailBody(item: WindowPreviewItem, isDark: Bool, secondaryInk: Color) -> some View {
+        if let thumb = item.thumbnail {
+            Image(nsImage: thumb)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 180, height: 104)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            let placeholderFill = isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(placeholderFill)
+                VStack(spacing: 6) {
+                    Image(nsImage: AppCatalog.icon(forAppPath: item.appPath))
+                        .resizable()
+                        .frame(width: 34, height: 34)
+                    Text(item.title)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(secondaryInk)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 10)
+                }
+            }
+            .frame(width: 180, height: 104)
+        }
+    }
+
+    private func windowHoverActionButtons(item: WindowPreviewItem) -> some View {
+        HStack(spacing: 5) {
+            Button(action: { onMinimize(item) }) {
+                Image(systemName: "minus")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Color.orange.opacity(0.92)))
+            }
+            .buttonStyle(.liquidPlain)
+
+            Button(action: { onClose(item) }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Color.red.opacity(0.92)))
+            }
+            .buttonStyle(.liquidPlain)
+        }
+        .padding(6)
     }
 }
 

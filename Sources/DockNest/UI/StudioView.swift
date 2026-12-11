@@ -1760,127 +1760,18 @@ struct StudioView: View {
                 onPreviewFolder()
             } label: {
                 ZStack {
-                    // Split miniature desktop background (top light window + bottom ocean wallpaper)
-                    VStack(spacing: 0) {
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.94, green: 0.96, blue: 0.99).opacity(colorScheme == .dark ? 0.16 : 0.92),
-                                Color(red: 0.89, green: 0.92, blue: 0.97).opacity(colorScheme == .dark ? 0.12 : 0.85)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.07, green: 0.25, blue: 0.46),
-                                Color(red: 0.05, green: 0.14, blue: 0.28)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .frame(height: 54)
-                    }
-
+                    livePreviewSplitWallpaper
                     VStack(spacing: 6) {
-                        // Live morphing popover bubble preview
-                        Group {
-                            if isSingleRowCapsule {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(apps.prefix(6))) { app in
-                                        VStack(spacing: 3) {
-                                            Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
-                                                .resizable()
-                                                .interpolation(.high)
-                                                .frame(width: 30, height: 30)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                            Text(app.name)
-                                                .font(.system(size: 8.5, weight: .medium))
-                                                .foregroundColor(primaryInk)
-                                                .lineLimit(1)
-                                                .frame(width: 42)
-                                        }
-                                    }
-
-                                    VStack(spacing: 4) {
-                                        Circle()
-                                            .fill(popIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
-                                            .frame(width: 15, height: 15)
-                                            .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 7)).foregroundColor(secondaryInk))
-                                        Circle()
-                                            .fill(popIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
-                                            .frame(width: 15, height: 15)
-                                            .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7)).foregroundColor(secondaryInk))
-                                    }
-                                    .padding(.leading, 2)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.top, 9)
-                                .padding(.bottom, 9 + 8)
-                            } else {
-                                let previewCols = max(1, min(metrics.columns, 4))
-                                let displayApps = Array(apps.prefix(previewCols * 2))
-                                VStack(alignment: .leading, spacing: 7) {
-                                    HStack(spacing: 5) {
-                                        Text(folder.name)
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundColor(primaryInk)
-                                            .lineLimit(1)
-                                        if let badge = store.dockBadgeSummary(for: folder.id) {
-                                            Text(badge)
-                                                .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                                .foregroundColor(.white)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Capsule().fill(Color.red))
-                                        }
-                                        Spacer(minLength: 10)
-                                        Circle()
-                                            .fill(popIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
-                                            .frame(width: 16, height: 16)
-                                            .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 7.5)).foregroundColor(secondaryInk))
-                                        Circle()
-                                            .fill(popIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
-                                            .frame(width: 16, height: 16)
-                                            .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7.5)).foregroundColor(secondaryInk))
-                                    }
-
-                                    if displayApps.isEmpty {
-                                        Text(t.emptyFolderTitle)
-                                            .font(.system(size: 10))
-                                            .foregroundColor(secondaryInk)
-                                            .frame(maxWidth: .infinity, minHeight: 40)
-                                    } else {
-                                        LazyVGrid(
-                                            columns: Array(repeating: GridItem(.fixed(54), spacing: 7), count: previewCols),
-                                            spacing: 7
-                                        ) {
-                                            ForEach(displayApps) { app in
-                                                VStack(spacing: 3) {
-                                                    Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
-                                                        .resizable()
-                                                        .interpolation(.high)
-                                                        .frame(width: 28, height: 28)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                                    Text(app.name)
-                                                        .font(.system(size: 8.5, weight: .medium))
-                                                        .foregroundColor(primaryInk)
-                                                        .lineLimit(1)
-                                                }
-                                                .frame(width: 54, height: 48)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                        .fill(popIsDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04))
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.top, 10)
-                                .padding(.bottom, 10 + 8)
-                                .frame(minWidth: CGFloat(previewCols) * 61 + 24)
-                            }
-                        }
+                        livePreviewBubbleContent(
+                            folder: folder,
+                            apps: apps,
+                            metrics: metrics,
+                            isSingleRowCapsule: isSingleRowCapsule,
+                            popIsDark: popIsDark,
+                            primaryInk: primaryInk,
+                            secondaryInk: secondaryInk,
+                            t: t
+                        )
                         .background(
                             ZStack {
                                 Color(popColor).opacity(popOpacity)
@@ -1901,26 +1792,7 @@ struct StudioView: View {
                         .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
                         .animation(.spring(response: 0.28, dampingFraction: 0.80), value: folder.popoverStyle)
 
-                        // Miniature anchor folder icon sitting on a tiny Dock strip
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(0.18))
-                                .frame(width: 20, height: 20)
-                            Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
-                                .resizable()
-                                .frame(width: 24, height: 24)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(0.18))
-                                .frame(width: 20, height: 20)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule()
-                                .fill(Color(store.config.dockSurfaceTint.baseColor).opacity(max(0.32, store.config.dockBackgroundOpacity)))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
-                        )
+                        liveMiniDockAnchor(folder: folder, apps: apps)
                     }
                     .padding(.vertical, 12)
                 }
@@ -1936,6 +1808,160 @@ struct StudioView: View {
         }
         .padding(16)
         .background(glassCardBackground)
+    }
+
+    private var livePreviewSplitWallpaper: some View {
+        let isDark = colorScheme == .dark
+        return VStack(spacing: 0) {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.94, green: 0.96, blue: 0.99).opacity(isDark ? 0.16 : 0.92),
+                    Color(red: 0.89, green: 0.92, blue: 0.97).opacity(isDark ? 0.12 : 0.85)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            LinearGradient(
+                colors: [
+                    Color(red: 0.07, green: 0.25, blue: 0.46),
+                    Color(red: 0.05, green: 0.14, blue: 0.28)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .frame(height: 54)
+        }
+    }
+
+    @ViewBuilder
+    private func livePreviewBubbleContent(
+        folder: FolderGroupConfig,
+        apps: [TrackedApp],
+        metrics: FolderPopoverMetrics,
+        isSingleRowCapsule: Bool,
+        popIsDark: Bool,
+        primaryInk: Color,
+        secondaryInk: Color,
+        t: L10n
+    ) -> some View {
+        let iconPillFill = popIsDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07)
+        if isSingleRowCapsule {
+            HStack(spacing: 6) {
+                ForEach(Array(apps.prefix(6))) { app in
+                    VStack(spacing: 3) {
+                        Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 30, height: 30)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text(app.name)
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundColor(primaryInk)
+                            .lineLimit(1)
+                            .frame(width: 42)
+                    }
+                }
+
+                VStack(spacing: 4) {
+                    Circle()
+                        .fill(iconPillFill)
+                        .frame(width: 15, height: 15)
+                        .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 7)).foregroundColor(secondaryInk))
+                    Circle()
+                        .fill(iconPillFill)
+                        .frame(width: 15, height: 15)
+                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7)).foregroundColor(secondaryInk))
+                }
+                .padding(.leading, 2)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 9)
+            .padding(.bottom, 17)
+        } else {
+            let previewCols = max(1, min(metrics.columns, 4))
+            let displayApps = Array(apps.prefix(previewCols * 2))
+            let tileFill = popIsDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    Text(folder.name)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(primaryInk)
+                        .lineLimit(1)
+                    if let badge = store.dockBadgeSummary(for: folder.id) {
+                        Text(badge)
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.red))
+                    }
+                    Spacer(minLength: 10)
+                    Circle()
+                        .fill(iconPillFill)
+                        .frame(width: 16, height: 16)
+                        .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 7.5)).foregroundColor(secondaryInk))
+                    Circle()
+                        .fill(iconPillFill)
+                        .frame(width: 16, height: 16)
+                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7.5)).foregroundColor(secondaryInk))
+                }
+
+                if displayApps.isEmpty {
+                    Text(t.emptyFolderTitle)
+                        .font(.system(size: 10))
+                        .foregroundColor(secondaryInk)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                } else {
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.fixed(54), spacing: 7), count: previewCols),
+                        spacing: 7
+                    ) {
+                        ForEach(displayApps) { app in
+                            VStack(spacing: 3) {
+                                Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                Text(app.name)
+                                    .font(.system(size: 8.5, weight: .medium))
+                                    .foregroundColor(primaryInk)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 54, height: 48)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tileFill))
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 18)
+            .frame(minWidth: CGFloat(previewCols) * 61 + 24)
+        }
+    }
+
+    private func liveMiniDockAnchor(folder: FolderGroupConfig, apps: [TrackedApp]) -> some View {
+        let dockFill = Color(store.config.dockSurfaceTint.baseColor).opacity(max(0.32, store.config.dockBackgroundOpacity))
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.white.opacity(0.18))
+                .frame(width: 20, height: 20)
+            Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
+                .resizable()
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.white.opacity(0.18))
+                .frame(width: 20, height: 20)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(
+            Capsule()
+                .fill(dockFill)
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+        )
     }
 
     // MARK: - Add App Drawer
