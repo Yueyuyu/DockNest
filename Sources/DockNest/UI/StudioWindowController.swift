@@ -80,7 +80,7 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
                 self?.showOnboarding()
             }
         )
-        presentWindow(size: NSSize(width: 840, height: 610), rootView: AnyView(view))
+        presentWindow(size: NSSize(width: 840, height: 650), rootView: AnyView(view))
     }
 
     private func presentWindow(size: NSSize, rootView: AnyView) {
@@ -110,7 +110,7 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
         win.isMovableByWindowBackground = true
         win.isOpaque = false
         win.backgroundColor = .clear
-        win.minSize = NSSize(width: 780, height: 600)
+        win.minSize = NSSize(width: 780, height: 620)
         win.isReleasedWhenClosed = false
         win.delegate = self
 

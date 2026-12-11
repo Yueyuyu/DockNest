@@ -72,20 +72,16 @@ struct StudioView: View {
             // Main layout stays strictly inside window bounds so bottom bar is NEVER clipped
             VStack(spacing: 0) {
                 topFloatingNavBar(t: t)
-                    .padding(.top, 10)
-                    .padding(.bottom, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
                     .zIndex(50)
 
                 ZStack {
                     VStack(spacing: 0) {
                         ScrollView(showsIndicators: false) {
-                            VStack(spacing: 14) {
+                            VStack(spacing: 10) {
                                 if store.corruptedConfigURL != nil {
                                     corruptedConfigBanner(t: t)
-                                }
-
-                                if let msg = store.lastActionMessage {
-                                    toastGlassBanner(message: msg, t: t)
                                 }
 
                                 if state.isShowingSettings {
@@ -107,9 +103,18 @@ struct StudioView: View {
                             }
                             .padding(.horizontal, 24)
                             .padding(.top, 2)
-                            .padding(.bottom, 20)
+                            .padding(.bottom, 10)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .top) {
+                            if let msg = store.lastActionMessage {
+                                toastGlassBanner(message: msg, t: t)
+                                    .padding(.horizontal, 24)
+                                    .padding(.top, 4)
+                                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                        }
 
                         bottomStatusBar(t: t)
                     }
@@ -1351,31 +1356,31 @@ struct StudioView: View {
     private func heroCoverStage(folder: FolderGroupConfig, t: L10n) -> some View {
         let apps = store.trackedApps(for: folder.id)
 
-        return HStack(alignment: .center, spacing: 20) {
+        return HStack(alignment: .center, spacing: 16) {
             ZStack(alignment: .topTrailing) {
                 Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
                     .resizable()
-                    .frame(width: 88, height: 88)
-                    .shadow(color: .black.opacity(0.20), radius: 14, y: 7)
+                    .frame(width: 68, height: 68)
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 5)
 
                 if let badge = store.dockBadgeSummary(for: folder.id) {
                     Text(badge)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 7)
-                        .frame(minWidth: 22, minHeight: 22)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 20, minHeight: 20)
                         .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
                         .shadow(color: .red.opacity(0.4), radius: 4, y: 2)
                         .offset(x: 4, y: -4)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     TextField(t.folderNamePlaceholder, text: binding(for: folder, keyPath: \.name))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 20, weight: .bold))
-                        .frame(width: 150)
+                        .font(.system(size: 18, weight: .bold))
+                        .frame(width: 136)
 
                     HStack(spacing: 2) {
                         ForEach(FolderCoverStyle.allCases) { style in
@@ -1389,20 +1394,21 @@ struct StudioView: View {
                                     .font(.system(size: 11, weight: active ? .semibold : .medium))
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4.5)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
                                     .background(Capsule().fill(active ? Color.white.opacity(0.88) : Color.clear))
                                     .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
                             }
                             .buttonStyle(.liquidPlain)
                         }
                     }
-                    .padding(3)
+                    .padding(2.5)
                     .background(Capsule().fill(Color.primary.opacity(0.07)))
                     .fixedSize()
                 }
 
-                HStack(spacing: 8) {
+                // Single fixed-height row: theme dots + inline symbol picker (0pt height shift on style toggle)
+                HStack(spacing: 7) {
                     ForEach(FolderGlassTheme.allCases) { theme in
                         let colors = theme.gradientColors
                         let tipKey = "theme:\(theme.rawValue)"
@@ -1413,11 +1419,11 @@ struct StudioView: View {
                         } label: {
                             Circle()
                                 .fill(LinearGradient(colors: [Color(colors.top), Color(colors.bottom)], startPoint: .top, endPoint: .bottom))
-                                .frame(width: 20, height: 20)
+                                .frame(width: 18, height: 18)
                                 .overlay(
                                     Circle().strokeBorder(
                                         folder.glassTheme == theme ? Color.accentColor : Color.white.opacity(0.60),
-                                        lineWidth: folder.glassTheme == theme ? 2.5 : 1.2
+                                        lineWidth: folder.glassTheme == theme ? 2.2 : 1.1
                                     )
                                 )
                         }
@@ -1428,33 +1434,39 @@ struct StudioView: View {
                         .overlay(alignment: .bottom) {
                             if state.hoveredTipID == tipKey {
                                 LiquidTooltipBubble(text: t.glassTheme(theme))
-                                    .offset(y: 28)
+                                    .offset(y: 26)
                             }
                         }
                         .zIndex(state.hoveredTipID == tipKey ? 200 : 1)
                     }
-                }
-                .zIndex(60)
 
-                if folder.coverStyle == .symbol {
-                    HStack(spacing: 6) {
-                        ForEach(DockTileRenderer.suggestedSymbols, id: \.name) { item in
-                            Button {
-                                var updated = folder
-                                updated.symbolName = item.name
-                                store.updateFolder(updated)
-                            } label: {
-                                Image(systemName: item.name)
-                                    .font(.system(size: 11))
-                                    .frame(width: 24, height: 24)
-                                    .background(
-                                        Circle().fill(folder.symbolName == item.name ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
-                                    )
+                    if folder.coverStyle == .symbol {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(Color.primary.opacity(0.14))
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 2)
+
+                        HStack(spacing: 4) {
+                            ForEach(DockTileRenderer.suggestedSymbols, id: \.name) { item in
+                                Button {
+                                    var updated = folder
+                                    updated.symbolName = item.name
+                                    store.updateFolder(updated)
+                                } label: {
+                                    Image(systemName: item.name)
+                                        .font(.system(size: 10.5))
+                                        .frame(width: 22, height: 22)
+                                        .background(
+                                            Circle().fill(folder.symbolName == item.name ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
+                                        )
+                                }
+                                .buttonStyle(.liquidPlain)
                             }
-                            .buttonStyle(.liquidPlain)
                         }
                     }
                 }
+                .frame(height: 22, alignment: .leading)
+                .zIndex(60)
             }
 
             Spacer()
@@ -1500,13 +1512,13 @@ struct StudioView: View {
                                 .lineLimit(1)
                                 .fixedSize()
                         }
-                        .foregroundColor(.primary.opacity(0.84))
+                        .foregroundColor(store.isDemoMode ? Color.red : .primary.opacity(0.84))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .background(
                             Capsule()
-                                .fill(Color.primary.opacity(0.07))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                                .fill(store.isDemoMode ? Color.red.opacity(0.12) : Color.primary.opacity(0.07))
+                                .overlay(Capsule().strokeBorder(store.isDemoMode ? Color.red.opacity(0.32) : Color.white.opacity(0.45), lineWidth: 1))
                         )
                     }
                     .buttonStyle(.liquidPlain)
@@ -1523,13 +1535,32 @@ struct StudioView: View {
                 }
                 .zIndex(80)
 
-                Text(t.hiddenInFolderBadge)
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+                Group {
+                    if store.isDemoMode {
+                        Button {
+                            store.exitDemoMode()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.uturn.backward.circle.fill")
+                                    .font(.system(size: 10))
+                                Text(t.exitDemoStudioCaption)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(.red.opacity(0.88))
+                        }
+                        .buttonStyle(.liquidPlain)
+                    } else {
+                        Text(t.hiddenInFolderBadge)
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(height: 14)
             }
         }
-        .padding(18)
+        .padding(13)
         .background(glassCardBackground)
     }
 
@@ -1538,7 +1569,7 @@ struct StudioView: View {
     private func glassAppShelf(folder: FolderGroupConfig, t: L10n) -> some View {
         let apps = store.trackedApps(for: folder.id)
 
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Text(t.appsSectionTitle(apps.count))
                     .font(.system(size: 13, weight: .semibold))
@@ -1558,9 +1589,7 @@ struct StudioView: View {
                             Button {
                                 var updated = folder
                                 updated.popoverStyle = style
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
-                                    store.updateFolder(updated)
-                                }
+                                store.updateFolder(updated)
                             } label: {
                                 Text(t.popoverStyle(style))
                                     .font(.system(size: 11, weight: active ? .semibold : .medium))
@@ -1625,17 +1654,17 @@ struct StudioView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 26)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 10)], spacing: 10) {
                     ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
                         let hovered = state.hoveredAppID == app.bundleIdentifier
-                        VStack(spacing: 6) {
+                        VStack(spacing: 4) {
                             ZStack(alignment: .topTrailing) {
                                 Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
                                     .resizable()
                                     .interpolation(.high)
-                                    .frame(width: 48, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
                                     .scaleEffect(hovered ? 1.06 : 1.0)
                                     .animation(.spring(response: 0.2, dampingFraction: 0.72), value: hovered)
 
@@ -1671,10 +1700,10 @@ struct StudioView: View {
                             }
 
                             Text(index < 4 ? t.coverSlot(index + 1) : t.gridSlot)
-                                .font(.system(size: 10))
+                                .font(.system(size: 9.5))
                                 .foregroundColor(.secondary)
                         }
-                        .padding(.vertical, 10)
+                        .padding(.vertical, 8)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity)
                         .background(
@@ -1708,7 +1737,7 @@ struct StudioView: View {
                 }
             }
         }
-        .padding(18)
+        .padding(13)
         .background(glassCardBackground)
     }
 
@@ -1737,31 +1766,36 @@ struct StudioView: View {
             pointerOffsetX: 0
         )
 
-        return VStack(alignment: .leading, spacing: 11) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(t.livePopoverPreviewTitle)
                     .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
 
                 Text(t.livePopoverPreviewBadge(style: folder.popoverStyle, cols: metrics.columns, rows: metrics.rows, count: apps.count))
                     .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
                     .foregroundColor(.accentColor)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3.5)
                     .background(Capsule().fill(Color.accentColor.opacity(0.13)))
 
-                Spacer()
+                Spacer(minLength: 6)
 
                 Text(t.livePopoverClickHint)
                     .font(.system(size: 10.5))
+                    .lineLimit(1)
                     .foregroundColor(.secondary)
             }
+            .frame(height: 22)
 
             Button {
                 onPreviewFolder()
             } label: {
-                ZStack {
+                ZStack(alignment: .bottom) {
                     livePreviewSplitWallpaper
                     VStack(spacing: 6) {
+                        Spacer(minLength: 0)
                         livePreviewBubbleContent(
                             folder: folder,
                             apps: apps,
@@ -1790,23 +1824,24 @@ struct StudioView: View {
                             )
                         )
                         .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
-                        .animation(.spring(response: 0.28, dampingFraction: 0.80), value: folder.popoverStyle)
+                        .animation(.easeOut(duration: 0.18), value: folder.popoverStyle)
 
                         liveMiniDockAnchor(folder: folder, apps: apps)
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 8)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 164)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(height: 162)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.65), lineWidth: 1)
                 )
             }
             .buttonStyle(.liquidPlain)
         }
-        .padding(16)
+        .padding(12)
         .background(glassCardBackground)
     }
 
@@ -1829,7 +1864,7 @@ struct StudioView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .frame(height: 54)
+            .frame(height: 38)
         }
     }
 
@@ -1881,82 +1916,82 @@ struct StudioView: View {
             let previewCols = max(1, min(metrics.columns, 4))
             let displayApps = Array(apps.prefix(previewCols * 2))
             let tileFill = popIsDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Text(folder.name)
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundColor(primaryInk)
                         .lineLimit(1)
                     if let badge = store.dockBadgeSummary(for: folder.id) {
                         Text(badge)
-                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .font(.system(size: 8, weight: .bold, design: .rounded))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, 4.5)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(Color.red))
                     }
-                    Spacer(minLength: 10)
+                    Spacer(minLength: 8)
                     Circle()
                         .fill(iconPillFill)
-                        .frame(width: 16, height: 16)
-                        .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 7.5)).foregroundColor(secondaryInk))
+                        .frame(width: 14, height: 14)
+                        .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 6.5)).foregroundColor(secondaryInk))
                     Circle()
                         .fill(iconPillFill)
-                        .frame(width: 16, height: 16)
-                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7.5)).foregroundColor(secondaryInk))
+                        .frame(width: 14, height: 14)
+                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 6.5)).foregroundColor(secondaryInk))
                 }
 
                 if displayApps.isEmpty {
                     Text(t.emptyFolderTitle)
                         .font(.system(size: 10))
                         .foregroundColor(secondaryInk)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 } else {
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.fixed(54), spacing: 7), count: previewCols),
-                        spacing: 7
+                        columns: Array(repeating: GridItem(.fixed(48), spacing: 5), count: previewCols),
+                        spacing: 4.5
                     ) {
                         ForEach(displayApps) { app in
-                            VStack(spacing: 3) {
+                            VStack(spacing: 1.5) {
                                 Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
                                     .resizable()
                                     .interpolation(.high)
-                                    .frame(width: 28, height: 28)
-                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .frame(width: 19, height: 19)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 Text(app.name)
-                                    .font(.system(size: 8.5, weight: .medium))
+                                    .font(.system(size: 7.5, weight: .medium))
                                     .foregroundColor(primaryInk)
                                     .lineLimit(1)
                             }
-                            .frame(width: 54, height: 48)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tileFill))
+                            .frame(width: 48, height: 32)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tileFill))
                         }
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 18)
-            .frame(minWidth: CGFloat(previewCols) * 61 + 24)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 13)
+            .frame(width: max(144, CGFloat(previewCols) * 54 + 26))
         }
     }
 
     private func liveMiniDockAnchor(folder: FolderGroupConfig, apps: [TrackedApp]) -> some View {
         let dockFill = Color(store.config.dockSurfaceTint.baseColor).opacity(max(0.32, store.config.dockBackgroundOpacity))
-        return HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return HStack(spacing: 7) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(Color.white.opacity(0.18))
-                .frame(width: 20, height: 20)
+                .frame(width: 18, height: 18)
             Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
                 .resizable()
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .frame(width: 22, height: 22)
+                .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(Color.white.opacity(0.18))
-                .frame(width: 20, height: 20)
+                .frame(width: 18, height: 18)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
         .background(
             Capsule()
                 .fill(dockFill)

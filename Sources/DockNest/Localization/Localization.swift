@@ -182,6 +182,7 @@ struct L10n {
     // Popover & Dock Menu
     var demoBanner: String { pick("演示模式：点击应用可消除模拟红点", "Demo Mode: Click any app to clear badge", "デモ中：クリックでテスト通知を消去", "데모 모드: 앱 클릭 시 테스트 배지 제거") }
     var exitDemo: String { pick("退出", "Exit", "終了", "종료") }
+    var exitDemoStudioCaption: String { pick("演示红点中 · 点击恢复真实红点", "Test badges active · Restore live badges", "テスト通知表示中 · 実際の通知に戻す", "테스트 배지 표시 중 · 실제 배지 복원") }
     var dragReorderHint: String { pick("拖动图标即可调整顺序（前 4 个进 2×2 封面）", "Drag icons to reorder (Top 4 appear on cover)", "ドラッグで並び替え（先頭 4 件がカバー表示）", "드래그하여 순서 변경 (상위 4개 커버 표시)") }
     var noUnread: String { pick("暂无未读消息", "All caught up", "未読メッセージはありません", "읽지 않은 메시지 없음") }
     var menuUnreadHeader: String { pick("未读消息", "Unread Messages", "未読メッセージ", "읽지 않은 메시지") }
@@ -213,10 +214,10 @@ struct L10n {
     }
     var takeoverActiveHint: String {
         pick(
-            "已隐藏系统原生程序坞；点击右侧按钮或退出 DockNest 即可 100% 原样恢复。",
-            "Native Dock is auto-hidden and automatically restores whenever you quit DockNest.",
-            "純正 Dock は非表示中です。終了またはボタンでいつでも元に戻せます。",
-            "기본 Dock이 숨겨져 있으며 종료하거나 복원 버튼을 누르면 즉시 원래대로 돌아옵니다."
+            "已隐藏系统原生程序坞；退出时自动还原原样，下次启动自动续接底部接管。",
+            "Native Dock hidden; auto-restores on quit and auto-resumes takeover on next launch.",
+            "純正 Dock は非表示中です。終了時に自動復元し、次回起動時に自動で引き継ぎます。",
+            "기본 Dock 숨김 상태입니다. 종료 시 자동 복원되며 다음 실행 시 자동으로 다시 전환됩니다."
         )
     }
     var hiddenInFolderBadge: String {
