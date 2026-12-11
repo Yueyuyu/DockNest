@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class FolderFloatingPanel: NSPanel {
@@ -15,9 +16,15 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     private let panel: FolderFloatingPanel
     private let store: DockNestStore
     private let viewState = FolderViewState()
+    private var cancellables = Set<AnyCancellable>()
     private var openedFolderID: String?
+    private var openedViaHover: Bool = false
+    private var hoverCloseTimer: Timer?
     private var lastAnchorX: CGFloat = 720
     private var lastDockTopY: CGFloat = 100
+
+    var isVisible: Bool { panel.isVisible }
+    var isPointerInside: Bool { viewState.isPointerInside }
 
     init(store: DockNestStore, onOpenStudio: @escaping () -> Void) {
         self.store = store
@@ -50,6 +57,14 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
             onOpenStudio: onOpenStudio,
             onLayoutMetricsChanged: { [weak self] in
                 self?.repositionIfVisible()
+            },
+            onHoverPanelChanged: { [weak self] inside in
+                guard let self else { return }
+                if inside {
+                    self.cancelHoverClose()
+                } else if self.openedViaHover {
+                    self.scheduleHoverClose(delay: 0.24)
+                }
             }
         )
 
@@ -58,27 +73,71 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
         hosting.view.wantsLayer = true
         hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentViewController = hosting
+
+        // Keep an already-open folder popover synchronized live when popover style or folder apps change in Studio
+        store.$config
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.repositionIfVisible()
+            }
+            .store(in: &cancellables)
     }
 
     func toggle(folderID: String, anchorX: CGFloat, dockTopY: CGFloat) {
-        if panel.isVisible && openedFolderID == folderID {
+        cancelHoverClose()
+        if panel.isVisible && openedFolderID == folderID && !openedViaHover {
             hide()
             return
         }
         store.selectedFolderID = folderID
         openedFolderID = folderID
+        openedViaHover = false
         viewState.isEditing = false
         viewState.hoveredTipID = nil
-        show(anchorX: anchorX, dockTopY: dockTopY)
+        show(anchorX: anchorX, dockTopY: dockTopY, activateApp: true)
     }
 
-    func show(anchorX: CGFloat, dockTopY: CGFloat) {
+    func openForHoverOrDrop(folderID: String, anchorX: CGFloat, dockTopY: CGFloat, openedByHover: Bool = true) {
+        cancelHoverClose()
+        if panel.isVisible && openedFolderID == folderID {
+            return
+        }
+        store.selectedFolderID = folderID
+        openedFolderID = folderID
+        openedViaHover = openedByHover
+        viewState.isEditing = false
+        viewState.hoveredTipID = nil
+        show(anchorX: anchorX, dockTopY: dockTopY, activateApp: false)
+    }
+
+    func scheduleHoverClose(delay: TimeInterval = 0.24) {
+        guard openedViaHover else { return }
+        hoverCloseTimer?.invalidate()
+        hoverCloseTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.openedViaHover, !self.viewState.isPointerInside else { return }
+                self.hide()
+            }
+        }
+    }
+
+    func cancelHoverClose() {
+        hoverCloseTimer?.invalidate()
+        hoverCloseTimer = nil
+    }
+
+    func show(anchorX: CGFloat, dockTopY: CGFloat, activateApp: Bool = true) {
         lastAnchorX = anchorX
         lastDockTopY = dockTopY
         store.refreshNow()
         applyPanelFrame(anchorX: anchorX, dockTopY: dockTopY)
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        if activateApp {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     func repositionIfVisible() {
@@ -115,7 +174,11 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     }
 
     func hide() {
+        cancelHoverClose()
+        openedViaHover = false
         viewState.hoveredTipID = nil
+        viewState.fileDropTargetBundleID = nil
+        viewState.isPointerInside = false
         panel.orderOut(nil)
     }
 

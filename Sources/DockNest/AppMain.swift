@@ -6,7 +6,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: DockNestStore!
     private var dockController: CustomDockController!
     private var panelController: FolderPanelController!
+    private var windowPreviewController: WindowPreviewPanelController!
     private var studioController: StudioWindowController!
+    private var hotKeyManager: GlobalHotKeyManager!
     private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -18,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         termSource.resume()
         self.sigtermSource = termSource
+
         // Enforce strict single-instance: terminate any lingering older DockNest process and wait briefly
         // for it to fully exit before initializing store/takeover state so two processes never race.
         let myPID = ProcessInfo.processInfo.processIdentifier
@@ -45,10 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        windowPreviewController = WindowPreviewPanelController(store: store)
+
         dockController = CustomDockController(
             store: store,
             onFolderClick: { [weak self] folderID, mousePoint in
                 guard let self = self else { return }
+                self.windowPreviewController.hideImmediately()
                 self.panelController.toggle(
                     folderID: folderID,
                     anchorX: mousePoint.x,
@@ -56,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             },
             onOpenStudio: { [weak self] in
+                self?.windowPreviewController.hideImmediately()
                 self?.studioController.showStudioOrOnboarding()
             },
             onQuitApp: { [weak self] in
@@ -63,11 +70,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        dockController.isAnyPopoverVisible = { [weak self] in
+            guard let self else { return false }
+            return self.panelController.isVisible || self.windowPreviewController.isVisible
+        }
+
+        dockController.onFolderHoverOpen = { [weak self] folderID, mousePoint, openedByHover in
+            guard let self else { return }
+            self.windowPreviewController.hideImmediately()
+            self.panelController.openForHoverOrDrop(
+                folderID: folderID,
+                anchorX: mousePoint.x,
+                dockTopY: self.dockController.dockTopScreenY,
+                openedByHover: openedByHover
+            )
+        }
+
+        dockController.onFolderHoverLeave = { [weak self] in
+            self?.panelController.scheduleHoverClose(delay: 0.24)
+        }
+
+        dockController.onAppHoverPreviewShow = { [weak self] item, mousePoint, screen in
+            guard let self, !self.panelController.isVisible else { return }
+            self.windowPreviewController.show(
+                bundleIdentifier: item.bundleIdentifier,
+                appName: item.name,
+                appPath: item.appPath,
+                anchorX: mousePoint.x,
+                dockTopY: self.dockController.dockTopScreenY,
+                screen: screen
+            )
+        }
+
+        dockController.onAppHoverPreviewLeave = { [weak self] in
+            self?.windowPreviewController.scheduleHide(delay: 0.22)
+        }
+
+        dockController.onPopOutDismissFolder = { [weak self] in
+            self?.panelController.hide()
+        }
+
         studioController = StudioWindowController(
             store: store,
             onPreviewFolder: { [weak self] in
                 guard let self = self, let id = self.store.activeFolder?.id else { return }
-                let midX = NSScreen.main?.frame.midX ?? 720
+                let midX = self.dockController.resolvedTargetScreen()?.frame.midX ?? NSScreen.main?.frame.midX ?? 720
                 self.panelController.toggle(
                     folderID: id,
                     anchorX: midX,
@@ -79,10 +126,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
-        // Show our Liquid Glass Dock immediately (starts in safe preview mode above native Dock by default)
+        // Register official Carbon global hotkeys (zero extra permissions required)
+        hotKeyManager = GlobalHotKeyManager()
+        hotKeyManager.onJumpToUnread = { [weak self] in
+            self?.store.jumpToLatestUnreadApp()
+        }
+        hotKeyManager.onToggleFolder = { [weak self] in
+            guard let self, let fid = self.store.primaryFolderIDForHotKey() else { return }
+            self.dockController.revealTemporarilyIfHidden()
+            self.windowPreviewController.hideImmediately()
+            self.panelController.toggle(
+                folderID: fid,
+                anchorX: self.dockController.dockCenterScreenX,
+                dockTopY: self.dockController.dockTopScreenY
+            )
+        }
+        hotKeyManager.apply(
+            jumpUnread: store.config.jumpUnreadHotKey,
+            toggleFolder: store.config.toggleFolderHotKey
+        )
+        store.onHotKeysChanged = { [weak self] in
+            guard let self else { return }
+            self.hotKeyManager.apply(
+                jumpUnread: self.store.config.jumpUnreadHotKey,
+                toggleFolder: self.store.config.toggleFolderHotKey
+            )
+        }
+
+        // Show Liquid Glass Dock immediately
         dockController.show()
 
-        if !CommandLine.arguments.contains("--background") {
+        let shouldStartSilently = CommandLine.arguments.contains("--background")
+            || (store.config.silentLaunchOnStartup && store.config.hasCompletedOnboarding)
+        if !shouldStartSilently {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                 self?.studioController.showStudioOrOnboarding()
             }
@@ -102,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func quitAndRestore() {
         dockController.hide()
         panelController.hide()
+        windowPreviewController.hideImmediately()
         NativeDockTakeoverManager.restoreNativeDock()
         NSApp.terminate(nil)
     }

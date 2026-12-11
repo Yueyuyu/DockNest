@@ -206,6 +206,8 @@ final class FolderViewState: ObservableObject {
     @Published var hoveredAppID: String? = nil
     @Published var hoveredTipID: String? = nil
     @Published var draggingBundleID: String? = nil
+    @Published var fileDropTargetBundleID: String? = nil
+    @Published var isPointerInside: Bool = false
     @Published var pointerOffsetX: CGFloat = 0
 }
 
@@ -217,6 +219,7 @@ struct FolderPopoverView: View {
     var onDismiss: () -> Void
     var onOpenStudio: () -> Void
     var onLayoutMetricsChanged: (() -> Void)? = nil
+    var onHoverPanelChanged: ((Bool) -> Void)? = nil
 
     private var currentFolder: FolderGroupConfig? {
         store.activeFolder
@@ -310,6 +313,10 @@ struct FolderPopoverView: View {
                     lineWidth: 1.1
                 )
         )
+        .onHover { inside in
+            viewState.isPointerInside = inside
+            onHoverPanelChanged?(inside)
+        }
     }
 
     // MARK: - Option A: Single-Row Horizontal Capsule
@@ -347,6 +354,7 @@ struct FolderPopoverView: View {
                             compactCapsule: true,
                             isEditing: viewState.isEditing,
                             isHovering: viewState.hoveredAppID == app.bundleIdentifier,
+                            isFileDropTargeted: viewState.fileDropTargetBundleID == app.bundleIdentifier,
                             onHoverChange: { hovering in
                                 viewState.hoveredAppID = hovering ? app.bundleIdentifier : nil
                             },
@@ -356,20 +364,24 @@ struct FolderPopoverView: View {
                             },
                             onRemove: {
                                 if let folderID = currentFolder?.id {
-                                    store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
+                                    store.moveAppOutToMainDock(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
                                     onLayoutMetricsChanged?()
                                 }
                             }
                         )
                         .frame(width: 62)
+                        .contextMenu {
+                            childAppContextMenu(app: app, t: t)
+                        }
                         .onDrag {
                             viewState.draggingBundleID = app.bundleIdentifier
-                            return NSItemProvider(object: app.bundleIdentifier as NSString)
+                            let folderID = currentFolder?.id ?? ""
+                            return NSItemProvider(object: "docknest-popout::\(folderID)::\(app.bundleIdentifier)" as NSString)
                         }
                         .onDrop(
-                            of: [UTType.plainText],
+                            of: [UTType.fileURL, UTType.plainText],
                             delegate: PopoverAppDropDelegate(
-                                targetBundleID: app.bundleIdentifier,
+                                targetApp: app,
                                 viewState: viewState,
                                 onReorder: { sourceID, targetID in
                                     if let folderID = currentFolder?.id {
@@ -377,6 +389,10 @@ struct FolderPopoverView: View {
                                             store.reorderApp(sourceBundleID: sourceID, targetBundleID: targetID, inFolderID: folderID)
                                         }
                                     }
+                                },
+                                onFileDrop: { urls in
+                                    store.openFiles(urls, withAppPath: app.appPath, appName: app.name)
+                                    onDismiss()
                                 }
                             )
                         )
@@ -634,6 +650,7 @@ struct FolderPopoverView: View {
                                 compactCapsule: compactCapsule,
                                 isEditing: viewState.isEditing,
                                 isHovering: viewState.hoveredAppID == app.bundleIdentifier,
+                                isFileDropTargeted: viewState.fileDropTargetBundleID == app.bundleIdentifier,
                                 onHoverChange: { hovering in
                                     viewState.hoveredAppID = hovering ? app.bundleIdentifier : nil
                                 },
@@ -643,19 +660,23 @@ struct FolderPopoverView: View {
                                 },
                                 onRemove: {
                                     if let folderID = currentFolder?.id {
-                                        store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
+                                        store.moveAppOutToMainDock(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
                                         onLayoutMetricsChanged?()
                                     }
                                 }
                             )
+                            .contextMenu {
+                                childAppContextMenu(app: app, t: t)
+                            }
                             .onDrag {
                                 viewState.draggingBundleID = app.bundleIdentifier
-                                return NSItemProvider(object: app.bundleIdentifier as NSString)
+                                let folderID = currentFolder?.id ?? ""
+                                return NSItemProvider(object: "docknest-popout::\(folderID)::\(app.bundleIdentifier)" as NSString)
                             }
                             .onDrop(
-                                of: [UTType.plainText],
+                                of: [UTType.fileURL, UTType.plainText],
                                 delegate: PopoverAppDropDelegate(
-                                    targetBundleID: app.bundleIdentifier,
+                                    targetApp: app,
                                     viewState: viewState,
                                     onReorder: { sourceID, targetID in
                                         if let folderID = currentFolder?.id {
@@ -663,6 +684,10 @@ struct FolderPopoverView: View {
                                                 store.reorderApp(sourceBundleID: sourceID, targetBundleID: targetID, inFolderID: folderID)
                                             }
                                         }
+                                    },
+                                    onFileDrop: { urls in
+                                        store.openFiles(urls, withAppPath: app.appPath, appName: app.name)
+                                        onDismiss()
                                     }
                                 )
                             )
@@ -675,25 +700,108 @@ struct FolderPopoverView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func childAppContextMenu(app: TrackedApp, t: L10n) -> some View {
+        Button(t.ctxNewWindow) {
+            store.activateApp(app)
+            onDismiss()
+        }
+        if let folderID = currentFolder?.id {
+            Button(t.ctxMoveOutToDock) {
+                store.moveAppOutToMainDock(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
+                onLayoutMetricsChanged?()
+            }
+        }
+        Button(t.ctxShowInFinder) {
+            store.showInFinder(appPath: app.appPath)
+        }
+        if app.isRunning {
+            Divider()
+            if store.isAppHidden(bundleIdentifier: app.bundleIdentifier) {
+                Button(t.ctxShowApp) { store.unhideApp(bundleIdentifier: app.bundleIdentifier) }
+            } else {
+                Button(t.ctxHideApp) { store.hideApp(bundleIdentifier: app.bundleIdentifier) }
+            }
+            Button(t.ctxQuitApp) { store.quitApp(bundleIdentifier: app.bundleIdentifier) }
+            Button(t.ctxForceQuitApp) { store.forceQuitApp(bundleIdentifier: app.bundleIdentifier) }
+        }
+    }
 }
 
 private struct PopoverAppDropDelegate: DropDelegate {
-    let targetBundleID: String
+    let targetApp: TrackedApp
     let viewState: FolderViewState
     let onReorder: (String, String) -> Void
+    let onFileDrop: ([URL]) -> Void
 
     func dropEntered(info: DropInfo) {
-        guard let sourceID = viewState.draggingBundleID, sourceID != targetBundleID else { return }
-        onReorder(sourceID, targetBundleID)
+        if info.hasItemsConforming(to: [UTType.fileURL]) {
+            viewState.fileDropTargetBundleID = targetApp.bundleIdentifier
+            return
+        }
+        guard let sourceID = viewState.draggingBundleID, sourceID != targetApp.bundleIdentifier else { return }
+        onReorder(sourceID, targetApp.bundleIdentifier)
+    }
+
+    func dropExited(info: DropInfo) {
+        if viewState.fileDropTargetBundleID == targetApp.bundleIdentifier {
+            viewState.fileDropTargetBundleID = nil
+        }
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        viewState.fileDropTargetBundleID = nil
+        if info.hasItemsConforming(to: [UTType.fileURL]) {
+            let providers = info.itemProviders(for: [UTType.fileURL])
+            extractDroppedFileURLs(from: providers) { urls in
+                guard !urls.isEmpty else { return }
+                onFileDrop(urls)
+            }
+            return true
+        }
         viewState.draggingBundleID = nil
         return true
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        if info.hasItemsConforming(to: [UTType.fileURL]) {
+            return DropProposal(operation: .copy)
+        }
+        return DropProposal(operation: .move)
+    }
+}
+
+func extractDroppedFileURLs(from providers: [NSItemProvider], completion: @escaping @MainActor ([URL]) -> Void) {
+    let group = DispatchGroup()
+    let lock = NSLock()
+    var collected: [URL] = []
+
+    for provider in providers {
+        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { continue }
+        group.enter()
+        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            var resolved: URL?
+            if let data = item as? Data {
+                resolved = URL(dataRepresentation: data, relativeTo: nil)
+            } else if let url = item as? URL {
+                resolved = url
+            } else if let str = item as? String {
+                resolved = URL(string: str)
+            }
+            if let resolved {
+                lock.lock()
+                collected.append(resolved)
+                lock.unlock()
+            }
+            group.leave()
+        }
+    }
+
+    group.notify(queue: .main) {
+        Task { @MainActor in
+            completion(collected)
+        }
     }
 }
 
@@ -704,6 +812,7 @@ private struct AppTileView: View {
     var compactCapsule: Bool = false
     let isEditing: Bool
     let isHovering: Bool
+    var isFileDropTargeted: Bool = false
     let onHoverChange: (Bool) -> Void
     let onTap: () -> Void
     let onRemove: () -> Void
@@ -779,10 +888,12 @@ private struct AppTileView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(
-                            app.hasAnyUnread
-                                ? Color.red.opacity(isDark ? 0.26 : 0.18)
-                                : (compactCapsule ? Color.clear : Color.white.opacity(isDark ? 0.06 : 0.45)),
-                            lineWidth: 0.8
+                            isFileDropTargeted
+                                ? Color.accentColor
+                                : (app.hasAnyUnread
+                                    ? Color.red.opacity(isDark ? 0.26 : 0.18)
+                                    : (compactCapsule ? Color.clear : Color.white.opacity(isDark ? 0.06 : 0.45))),
+                            lineWidth: isFileDropTargeted ? 2.0 : 0.8
                         )
                 )
         )

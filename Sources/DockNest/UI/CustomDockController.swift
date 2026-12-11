@@ -2,6 +2,14 @@ import AppKit
 import Combine
 import SwiftUI
 
+struct DisplayDescriptor: Identifiable, Equatable {
+    let id: UInt32
+    let name: String
+    let frame: NSRect
+    let visibleFrame: NSRect
+    let isPrimary: Bool
+}
+
 final class CustomDockPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -14,12 +22,26 @@ final class CustomDockController: NSObject {
     private let viewState = CustomDockUIState()
     private var cancellables = Set<AnyCancellable>()
     private var screenObserver: NSObjectProtocol?
+    private var workspaceActivateObserver: NSObjectProtocol?
+    private var workspaceSpaceObserver: NSObjectProtocol?
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var capsuleLocalRect: CGRect = .zero
     private var visibleCapsuleScreenRect: NSRect = .zero
     private var settleCheckTimer: Timer?
+    private var visibilityPollTimer: Timer?
+    private var folderHoverOpenTimer: Timer?
+    private var windowPreviewHoverTimer: Timer?
     private var hasPositionedOnce: Bool = false
+    private var isAutoHidden: Bool = false
+    private var activeScreenID: UInt32?
+
+    var isAnyPopoverVisible: (() -> Bool)?
+    var onFolderHoverOpen: ((String, NSPoint, Bool) -> Void)?
+    var onFolderHoverLeave: (() -> Void)?
+    var onAppHoverPreviewShow: ((DockAppItem, NSPoint, NSScreen?) -> Void)?
+    var onAppHoverPreviewLeave: (() -> Void)?
+    var onPopOutDismissFolder: (() -> Void)?
 
     init(
         store: DockNestStore,
@@ -50,9 +72,27 @@ final class CustomDockController: NSObject {
         let rootView = CustomDockView(
             store: store,
             state: viewState,
-            onFolderClick: { folderID in
+            targetScreenWidth: { [weak self] in
+                self?.resolvedTargetScreen()?.frame.width ?? (NSScreen.main ?? NSScreen.screens.first)?.frame.width ?? 1440
+            },
+            onFolderClick: { [weak self] folderID in
+                self?.cancelHoverTimers()
                 let mouse = NSEvent.mouseLocation
                 onFolderClick(folderID, mouse)
+            },
+            onFolderHoverChange: { [weak self] folderID, isHovering in
+                self?.handleFolderHover(folderID: folderID, isHovering: isHovering)
+            },
+            onFolderFileDragEntered: { [weak self] folderID in
+                guard let self else { return }
+                let mouse = NSEvent.mouseLocation
+                self.onFolderHoverOpen?(folderID, mouse, false)
+            },
+            onAppHoverChange: { [weak self] item, isHovering in
+                self?.handleAppHover(item: item, isHovering: isHovering)
+            },
+            onPopOutDropped: { [weak self] in
+                self?.onPopOutDismissFolder?()
             },
             onOpenStudio: onOpenStudio,
             onQuitDockNest: onQuitApp,
@@ -69,16 +109,26 @@ final class CustomDockController: NSObject {
 
         observeChanges()
         installMousePassthroughMonitors()
+        startVisibilityMonitor()
         reposition()
 
         store.onTakeoverTransitionRequested = { [weak self] enableTakeover in
             self?.performZeroOverlapTakeoverTransition(enable: enableTakeover)
+        }
+        store.onDisplayOrVisibilityChanged = { [weak self] in
+            self?.evaluateAutoHideAndReposition(forceReposition: true)
         }
     }
 
     deinit {
         if let obs = screenObserver {
             NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        if let obs = workspaceSpaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
         if let mon = globalMouseMonitor {
             NSEvent.removeMonitor(mon)
@@ -87,25 +137,79 @@ final class CustomDockController: NSObject {
             NSEvent.removeMonitor(mon)
         }
         settleCheckTimer?.invalidate()
+        visibilityPollTimer?.invalidate()
+        folderHoverOpenTimer?.invalidate()
+        windowPreviewHoverTimer?.invalidate()
     }
 
-    func show() {
-        reposition()
-        panel.orderFrontRegardless()
-        updateMousePassthrough(for: NSEvent.mouseLocation)
-    }
+    // MARK: - Display Enumeration & Pure Testable Predicates
 
-    func hide() {
-        panel.orderOut(nil)
-    }
-
-    var dockTopScreenY: CGFloat {
-        // Return exact top edge of the visible glass capsule so folder popovers anchor right above it
-        if visibleCapsuleScreenRect.height > 10 {
-            return visibleCapsuleScreenRect.maxY
+    static func connectedDisplays() -> [DisplayDescriptor] {
+        let screens = NSScreen.screens
+        let primaryID = screens.first.flatMap { displayID(for: $0) }
+        return screens.enumerated().map { idx, screen in
+            let did = displayID(for: screen) ?? UInt32(idx + 1)
+            let name: String
+            if #available(macOS 10.15, *) {
+                name = screen.localizedName
+            } else {
+                name = "Display \(idx + 1)"
+            }
+            return DisplayDescriptor(
+                id: did,
+                name: name,
+                frame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                isPrimary: did == primaryID
+            )
         }
-        let iconSize = CGFloat(store.config.dockIconSize)
-        return panel.frame.minY + iconSize + 30
+    }
+
+    static func displayID(for screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    static func resolveTargetDisplay(
+        mode: DockDisplayMode,
+        preferredDisplayID: UInt32?,
+        mouseLocation: NSPoint,
+        displays: [DisplayDescriptor]
+    ) -> DisplayDescriptor? {
+        guard !displays.isEmpty else { return nil }
+        let primary = displays.first(where: { $0.isPrimary }) ?? displays[0]
+        switch mode {
+        case .primaryScreen:
+            return primary
+        case .followMouse:
+            return displays.first(where: { $0.frame.contains(mouseLocation) }) ?? primary
+        case .specificScreen:
+            if let preferred = preferredDisplayID,
+               let match = displays.first(where: { $0.id == preferred }) {
+                return match
+            }
+            return primary
+        }
+    }
+
+    static func shouldAutoHideDock(
+        mode: DockVisibilityMode,
+        isFrontmostFullscreenOnTargetScreen: Bool,
+        isPointerAtBottomRevealEdge: Bool,
+        isPointerInsideDock: Bool,
+        isAnyPopoverVisible: Bool,
+        isDragging: Bool
+    ) -> Bool {
+        if isAnyPopoverVisible || isDragging {
+            return false
+        }
+        switch mode {
+        case .alwaysShow:
+            return false
+        case .autoHideOnFullscreen:
+            return isFrontmostFullscreenOnTargetScreen && !isPointerAtBottomRevealEdge && !isPointerInsideDock
+        case .autoHideAlways:
+            return !isPointerAtBottomRevealEdge && !isPointerInsideDock
+        }
     }
 
     /// Pure hit-test predicate used by WindowServer click-through gating and regression tests.
@@ -115,21 +219,284 @@ final class CustomDockController: NSObject {
         return capsuleScreenRect.contains(point)
     }
 
+    // MARK: - Show / Hide / Coordinates
+
+    func show() {
+        isAutoHidden = false
+        reposition()
+        panel.orderFrontRegardless()
+        updateMousePassthrough(for: NSEvent.mouseLocation)
+    }
+
+    func hide() {
+        cancelHoverTimers()
+        panel.orderOut(nil)
+    }
+
+    func revealTemporarilyIfHidden() {
+        guard isAutoHidden else { return }
+        applyAutoHiddenState(false)
+    }
+
+    var dockTopScreenY: CGFloat {
+        if visibleCapsuleScreenRect.height > 10 {
+            return visibleCapsuleScreenRect.maxY
+        }
+        let iconSize = CGFloat(store.config.dockIconSize)
+        return panel.frame.minY + iconSize + 30
+    }
+
+    var dockCenterScreenX: CGFloat {
+        if visibleCapsuleScreenRect.width > 10 {
+            return visibleCapsuleScreenRect.midX
+        }
+        return panel.frame.midX
+    }
+
+    func resolvedTargetScreen(mouseLocation: NSPoint = NSEvent.mouseLocation) -> NSScreen? {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return NSScreen.main }
+        let displays = Self.connectedDisplays()
+        guard let target = Self.resolveTargetDisplay(
+            mode: store.config.dockDisplayMode,
+            preferredDisplayID: store.config.preferredDisplayID,
+            mouseLocation: mouseLocation,
+            displays: displays
+        ) else {
+            return screens.first
+        }
+        return screens.first(where: { Self.displayID(for: $0) == target.id }) ?? screens.first
+    }
+
+    // MARK: - Hover-to-Open Folder & Window Preview Coordination
+
+    private func cancelHoverTimers() {
+        folderHoverOpenTimer?.invalidate()
+        folderHoverOpenTimer = nil
+        windowPreviewHoverTimer?.invalidate()
+        windowPreviewHoverTimer = nil
+    }
+
+    private func handleFolderHover(folderID: String, isHovering: Bool) {
+        folderHoverOpenTimer?.invalidate()
+        folderHoverOpenTimer = nil
+        if isHovering {
+            onAppHoverPreviewLeave?()
+            guard store.config.hoverToOpenFolder, !viewState.isDraggingAny else { return }
+            let delay = Double(max(100, min(store.config.hoverOpenDelayMs, 800))) / 1000.0
+            folderHoverOpenTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.viewState.isDraggingAny else { return }
+                    let mouse = NSEvent.mouseLocation
+                    self.onFolderHoverOpen?(folderID, mouse, true)
+                }
+            }
+        } else {
+            onFolderHoverLeave?()
+        }
+    }
+
+    private func handleAppHover(item: DockAppItem, isHovering: Bool) {
+        windowPreviewHoverTimer?.invalidate()
+        windowPreviewHoverTimer = nil
+        if isHovering {
+            guard store.config.enableWindowPreview, item.isRunning, !viewState.isDraggingAny else { return }
+            windowPreviewHoverTimer = Timer.scheduledTimer(withTimeInterval: 0.30, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.viewState.isDraggingAny else { return }
+                    let mouse = NSEvent.mouseLocation
+                    self.onAppHoverPreviewShow?(item, mouse, self.resolvedTargetScreen(mouseLocation: mouse))
+                }
+            }
+        } else {
+            onAppHoverPreviewLeave?()
+        }
+    }
+
+    // MARK: - Mouse Monitors, Auto-Hide & Multi-Screen Follow
+
     private func installMousePassthroughMonitors() {
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
             let loc = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
-                self?.updateMousePassthrough(for: loc)
+                self?.handlePointerLocationUpdate(loc)
             }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             let loc = NSEvent.mouseLocation
             Task { @MainActor [weak self] in
-                self?.updateMousePassthrough(for: loc)
+                self?.handlePointerLocationUpdate(loc)
             }
             return event
         }
+    }
+
+    private func handlePointerLocationUpdate(_ loc: NSPoint) {
+        // Multi-display followMouse: switch Dock to pointer's screen when no popover or drag is active
+        if store.config.dockDisplayMode == .followMouse,
+           !viewState.isDraggingAny,
+           !(isAnyPopoverVisible?() ?? false),
+           !store.isTransitioningTakeover {
+            if let screen = resolvedTargetScreen(mouseLocation: loc),
+               let sid = Self.displayID(for: screen),
+               sid != activeScreenID {
+                activeScreenID = sid
+                reposition()
+            }
+        }
+
+        if store.config.dockVisibilityMode != .alwaysShow {
+            evaluateAutoHide(mouseLocation: loc)
+        }
+        updateMousePassthrough(for: loc)
+    }
+
+    private func startVisibilityMonitor() {
+        workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
+            }
+        }
+
+        workspaceSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
+            }
+        }
+
+        visibilityPollTimer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.store.config.dockVisibilityMode != .alwaysShow else { return }
+                self.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
+            }
+        }
+    }
+
+    private func evaluateAutoHideAndReposition(forceReposition: Bool) {
+        evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
+        if forceReposition && !isAutoHidden {
+            reposition()
+        }
+    }
+
+    private func evaluateAutoHide(mouseLocation: NSPoint) {
+        guard store.config.showCustomDock, !store.isTransitioningTakeover else { return }
+        let mode = store.config.dockVisibilityMode
+        guard let screen = resolvedTargetScreen(mouseLocation: mouseLocation) else { return }
+
+        let edgeTriggerHeight: CGFloat = isAutoHidden ? 8 : 26
+        let atBottomEdge = mouseLocation.x >= screen.frame.minX
+            && mouseLocation.x <= screen.frame.maxX
+            && mouseLocation.y >= screen.frame.minY - 2
+            && mouseLocation.y <= screen.frame.minY + edgeTriggerHeight
+
+        let insideDock = !isAutoHidden && visibleCapsuleScreenRect.insetBy(dx: -8, dy: -8).contains(mouseLocation)
+        let isFullscreen = (mode == .autoHideOnFullscreen)
+            ? isFrontmostAppFullscreen(on: screen)
+            : false
+
+        let shouldHide = Self.shouldAutoHideDock(
+            mode: mode,
+            isFrontmostFullscreenOnTargetScreen: isFullscreen,
+            isPointerAtBottomRevealEdge: atBottomEdge,
+            isPointerInsideDock: insideDock,
+            isAnyPopoverVisible: isAnyPopoverVisible?() ?? false,
+            isDragging: viewState.isDraggingAny
+        )
+
+        if shouldHide != isAutoHidden {
+            applyAutoHiddenState(shouldHide)
+        }
+    }
+
+    private func applyAutoHiddenState(_ hidden: Bool) {
+        isAutoHidden = hidden
+        guard !store.isTransitioningTakeover else { return }
+        let restingRect = computeTargetPanelRect()
+        let hiddenRect = NSRect(
+            x: restingRect.origin.x,
+            y: restingRect.origin.y - restingRect.height - 14,
+            width: restingRect.width,
+            height: restingRect.height
+        )
+
+        if hidden {
+            viewState.hoveredID = nil
+            panel.ignoresMouseEvents = true
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0)
+                panel.animator().setFrame(hiddenRect, display: true)
+                panel.animator().alphaValue = 0
+            }
+        } else {
+            if !panel.isVisible {
+                panel.setFrame(hiddenRect, display: true)
+                panel.alphaValue = 0
+                panel.orderFrontRegardless()
+            }
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.24
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                panel.animator().setFrame(restingRect, display: true)
+                panel.animator().alphaValue = 1
+            }, completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.recomputeVisibleCapsuleScreenRect()
+                    self.updateMousePassthrough(for: NSEvent.mouseLocation)
+                }
+            })
+        }
+    }
+
+    /// Detects native macOS fullscreen windows on `screen` without requiring Screen Recording permission.
+    private func isFrontmostAppFullscreen(on screen: NSScreen) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              front.bundleIdentifier != "com.apple.finder" else {
+            return false
+        }
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+
+        // Convert AppKit bottom-left screen frame to CoreGraphics top-left display coordinates
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+        let targetCGFrame = CGRect(
+            x: screen.frame.minX,
+            y: primaryMaxY - screen.frame.maxY,
+            width: screen.frame.width,
+            height: screen.frame.height
+        )
+
+        let frontPID = front.processIdentifier
+        for entry in rawList {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                  pid == frontPID,
+                  let layer = entry[kCGWindowLayer as String] as? Int,
+                  layer == 0,
+                  let dict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: dict) else {
+                continue
+            }
+            if abs(rect.minX - targetCGFrame.minX) <= 4
+                && abs(rect.minY - targetCGFrame.minY) <= 4
+                && abs(rect.width - targetCGFrame.width) <= 4
+                && abs(rect.height - targetCGFrame.height) <= 4 {
+                return true
+            }
+        }
+        return false
     }
 
     private func updateCapsuleLocalRect(_ localRect: CGRect) {
@@ -142,7 +509,6 @@ final class CustomDockController: NSObject {
     private func recomputeVisibleCapsuleScreenRect() {
         let frame = panel.frame
         if capsuleLocalRect.width > 10 && capsuleLocalRect.height > 10 {
-            // Convert SwiftUI top-left local coords into AppKit bottom-left screen coords
             let screenX = frame.minX + capsuleLocalRect.minX
             let screenY = frame.maxY - capsuleLocalRect.maxY
             visibleCapsuleScreenRect = NSRect(
@@ -152,7 +518,6 @@ final class CustomDockController: NSObject {
                 height: capsuleLocalRect.height
             )
         } else {
-            // Instant fallback before first SwiftUI GeometryReader report
             let iconSize = CGFloat(store.config.dockIconSize)
             let estHeight = iconSize + max(9, round(iconSize * 0.20)) + max(5, round(iconSize * 0.11)) + 9
             visibleCapsuleScreenRect = NSRect(
@@ -165,6 +530,12 @@ final class CustomDockController: NSObject {
     }
 
     private func updateMousePassthrough(for mouseLocation: NSPoint) {
+        if isAutoHidden {
+            if !panel.ignoresMouseEvents {
+                panel.ignoresMouseEvents = true
+            }
+            return
+        }
         let capture = Self.shouldCaptureMouse(
             point: mouseLocation,
             capsuleScreenRect: visibleCapsuleScreenRect,
@@ -206,9 +577,12 @@ final class CustomDockController: NSObject {
         }
     }
 
+    // MARK: - Zero-Overlap Takeover / Restore Transitions
+
     func performZeroOverlapTakeoverTransition(enable: Bool) {
         guard !store.isTransitioningTakeover else { return }
         store.isTransitioningTakeover = true
+        isAutoHidden = false
         settleCheckTimer?.invalidate()
         settleCheckTimer = nil
         viewState.hoveredID = nil
@@ -220,9 +594,6 @@ final class CustomDockController: NSObject {
                 guard let self = self else { return }
 
                 if result.succeeded && result.usedSmoothTransition {
-                    // ZERO-RESTART 120FPS LOCKSTEP GLIDE:
-                    // Native macOS Dock is smoothly sliding via System Events (no killall Dock stutter).
-                    // Keep DockNest visible and glide seamlessly into exact target slot in lockstep!
                     let actualTakeover = NativeDockTakeoverManager.isTakeoverActive
                     self.store.commitTakeoverState(actualTakeover)
                     let targetRect = self.computeTargetPanelRect(overrideTakeoverState: actualTakeover)
@@ -244,8 +615,6 @@ final class CustomDockController: NSObject {
                     return
                 }
 
-                // Fallback path (when Automation permission is unavailable and Dock restarted):
-                // Smooth fade-out -> event-driven visibleFrame settle -> gentle glide-in reveal.
                 let startFrame = self.panel.frame
                 let exitOffsetY: CGFloat = enable ? -10 : 10
                 let exitFrame = NSRect(
@@ -280,14 +649,12 @@ final class CustomDockController: NSObject {
     }
 
     private func currentNativeDockBottomInset() -> CGFloat {
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let screen = resolvedTargetScreen()
         let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visibleFrame = screen?.visibleFrame ?? fullFrame
         return visibleFrame.minY - fullFrame.minY
     }
 
-    /// Keeps `isTransitioningTakeover` locked briefly after the smooth 120fps glide until macOS
-    /// finishes committing `NSScreen.visibleFrame`, preventing any brief jump-back bounce.
     private func unlockSmoothTransitionWhenVisibleFrameSettles(expectHidden: Bool) {
         let startTime = Date()
         let maxWait: TimeInterval = 0.45
@@ -323,9 +690,6 @@ final class CustomDockController: NSObject {
         store.refreshNow()
     }
 
-    /// Event-driven wait for macOS Dock restart to finish updating `NSScreen.visibleFrame`
-    /// instead of a blind hardcoded sleep — finishes ~2x faster when Dock responds quickly and
-    /// never teleports after reveal when CPU is busy.
     private func waitForNativeDockSettled(
         expectHidden: Bool,
         initialInset: CGFloat,
@@ -334,7 +698,6 @@ final class CustomDockController: NSObject {
     ) {
         let startTime = Date()
         let minWait: TimeInterval = succeeded ? 0.18 : 0.0
-        // If native Dock was already side-positioned (inset < 24 in both states), settle quickly after Dock relaunch
         let maxWait: TimeInterval = (!succeeded) ? 0.0 : ((expectHidden && initialInset < 24) ? 0.34 : 1.15)
 
         func isSettledNow() -> Bool {
@@ -361,7 +724,6 @@ final class CustomDockController: NSObject {
                 if isSettledNow() {
                     timer.invalidate()
                     self.settleCheckTimer = nil
-                    // Brief 40ms frame buffer so macOS WindowServer finishes committing visibleFrame
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
                         self?.completeRevealAfterTransition(succeeded: succeeded, requestedEnable: requestedEnable)
                     }
@@ -388,7 +750,6 @@ final class CustomDockController: NSObject {
             height: targetRect.height
         )
 
-        // Position invisibly at subtle entry offset, then glide + fade smoothly into final resting position
         panel.setFrame(entryRect, display: true)
         hasPositionedOnce = true
 
@@ -409,23 +770,26 @@ final class CustomDockController: NSObject {
     }
 
     private func computeTargetPanelRect(overrideTakeoverState: Bool? = nil) -> NSRect {
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let screen = resolvedTargetScreen()
+        if let screen {
+            activeScreenID = Self.displayID(for: screen)
+        }
         let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visibleFrame = screen?.visibleFrame ?? fullFrame
 
-        let totalIcons = CGFloat(1 + store.dockMainEntries.count + store.dockRunningApps.count + 2)
-        let desired = CGFloat(store.config.dockIconSize)
-        let spacing = max(0, min(CGFloat(store.config.dockIconSpacing), 16))
-        let maxW = fullFrame.width - 44
+        let desiredIconSize = CGFloat(store.config.dockIconSize)
+        let iconSpacing = max(0, min(CGFloat(store.config.dockIconSpacing), 16))
+        let totalIcons = 1 + store.dockMainEntries.count + store.dockRunningApps.count + 2
         let dividerOverhead: CGFloat = store.dockRunningApps.isEmpty ? 28 : 52
-        let spacingTotal = max(0, totalIcons - 1) * spacing
-        let fitted = floor((maxW - dividerOverhead - spacingTotal - 48) / max(1, totalIcons))
-        let effectiveSize = max(26, min(desired, fitted))
-        let hPad = max(15, round(effectiveSize * 0.34))
+        let spacingTotal = CGFloat(max(0, totalIcons - 1)) * iconSpacing
+        let maxW = fullFrame.width - 56
+        let hPadTotal: CGFloat = 34
+        let effectiveIconSize = max(26, min(desiredIconSize, floor((maxW - dividerOverhead - spacingTotal - hPadTotal) / CGFloat(max(1, totalIcons)))))
+        let hPad = max(15, round(effectiveIconSize * 0.34))
 
-        let rawWidth = totalIcons * effectiveSize + spacingTotal + dividerOverhead + hPad * 2 + 24
-        let panelWidth = min(max(rawWidth, 260), maxW)
-        let panelHeight = effectiveSize + 72
+        let rawWidth = CGFloat(totalIcons) * effectiveIconSize + spacingTotal + dividerOverhead + hPad * 2 + 24
+        let panelWidth = min(fullFrame.width - 28, max(240, rawWidth))
+        let panelHeight = effectiveIconSize + 92
 
         let originX = fullFrame.midX - panelWidth / 2.0
         let nativeDockBottomInset = visibleFrame.minY - fullFrame.minY
@@ -453,18 +817,19 @@ final class CustomDockController: NSObject {
             return
         }
         guard !store.isTransitioningTakeover || ignoreTransitionLock else { return }
+        guard !isAutoHidden else { return }
 
         let targetRect = computeTargetPanelRect()
         let cur = panel.frame
         let verticalShift = abs(cur.origin.y - targetRect.origin.y)
-        let needsResize = abs(cur.origin.x - targetRect.origin.x) > 0.5
+        let horizontalShift = abs(cur.origin.x - targetRect.origin.x)
+        let needsResize = horizontalShift > 0.5
             || verticalShift > 0.5
             || abs(cur.width - targetRect.width) > 0.5
             || abs(cur.height - targetRect.height) > 0.5
 
         if needsResize {
-            if hasPositionedOnce && panel.isVisible && verticalShift > 16 {
-                // Smooth glide when native Dock appears/disappears externally (e.g. Option+Cmd+D)
+            if hasPositionedOnce && panel.isVisible && (verticalShift > 16 || horizontalShift > 160) {
                 NSAnimationContext.runAnimationGroup({ ctx in
                     ctx.duration = 0.22
                     ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
@@ -483,6 +848,7 @@ final class CustomDockController: NSObject {
         recomputeVisibleCapsuleScreenRect()
         updateMousePassthrough(for: NSEvent.mouseLocation)
         if !panel.isVisible {
+            panel.alphaValue = 1
             panel.orderFrontRegardless()
         }
     }
