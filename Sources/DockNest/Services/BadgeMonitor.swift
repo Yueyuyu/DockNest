@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Combine
 import Foundation
+import UniformTypeIdentifiers
 
 struct DockBadgeSnapshot: Equatable, Sendable {
     let byBundleID: [String: String]
@@ -39,6 +40,8 @@ final class DockNestStore: ObservableObject {
     @Published var isBadgeReadDegraded: Bool = false
     @Published var isDemoMode: Bool = false
     @Published var launchAtLogin: Bool = LaunchAtLoginManager.isEnabled
+    @Published var launchAtLoginStatus: LaunchAtLoginStatus = LaunchAtLoginManager.status
+    @Published var updateOutcome: UpdateCheckOutcome = .idle
     @Published var lastActionMessage: String?
     @Published var corruptedConfigURL: URL?
     @Published var bouncingFolderID: String?
@@ -46,6 +49,10 @@ final class DockNestStore: ObservableObject {
     var isDraggingDockItem: Bool = false
     /// Invoked by CustomDockController to coordinate zero-overlap fade/slide animations during Dock takeover & restore.
     var onTakeoverTransitionRequested: ((Bool) -> Void)?
+    /// Invoked when global hotkey config changes so AppDelegate updates Carbon hotkey registrations.
+    var onHotKeysChanged: (() -> Void)?
+    /// Invoked when display strategy or auto-hide visibility mode changes.
+    var onDisplayOrVisibilityChanged: (() -> Void)?
 
     private let configFileURL: URL
     private let trustChecker: TrustChecker
@@ -57,6 +64,10 @@ final class DockNestStore: ObservableObject {
 
     private var demoCounts: [String: Int] = [:]
     private var previousTotalUnreadByFolder: [String: Int] = [:]
+    private var previousUnreadByBundleID: [String: Int] = [:]
+    private var unreadUpdatedAtByBundleID: [String: Date] = [:]
+    private var unreadUpdateSequence: Int = 0
+    private var unreadSequenceByBundleID: [String: Int] = [:]
     private var lastValidDockSnapshot: DockBadgeSnapshot = .empty
     private var lastKnownPinnedPaths: [String] = []
     private var seededDefaultFolderIDOnMissingConfig: String?
@@ -134,7 +145,31 @@ final class DockNestStore: ObservableObject {
         timer?.invalidate()
     }
 
-    // MARK: - Folder Accessors
+    // MARK: - Folder & Focus Profile Accessors
+
+    var activeProfile: FocusProfile? {
+        guard let pid = config.activeProfileID else { return nil }
+        return config.focusProfiles.first(where: { $0.id == pid })
+    }
+
+    /// Folders currently visible on the Dock after applying the active Focus Profile's hidden list.
+    var visibleFolders: [FolderGroupConfig] {
+        guard let profile = activeProfile, !profile.hiddenFolderIDs.isEmpty else {
+            return config.folders
+        }
+        let hidden = Set(profile.hiddenFolderIDs)
+        return config.folders.filter { !hidden.contains($0.id) }
+    }
+
+    func isFolderMuted(_ folderID: String) -> Bool {
+        if let folder = config.folders.first(where: { $0.id == folderID }), !folder.bounceOnNewBadge {
+            return true
+        }
+        if let profile = activeProfile, profile.mutedFolderIDs.contains(folderID) {
+            return true
+        }
+        return false
+    }
 
     var activeFolder: FolderGroupConfig? {
         config.folders.first(where: { $0.id == selectedFolderID }) ?? config.folders.first
@@ -301,6 +336,20 @@ final class DockNestStore: ObservableObject {
                         ?? dockData.byTitle[entry.name.lowercased()]
                 }
                 let parsed = BadgeParser.parse(rawLabel)
+                let effectiveScore = parsed.count > 0 ? parsed.count : (parsed.hasDot ? 1 : 0)
+                let prevAppScore = previousUnreadByBundleID[entry.bundleIdentifier] ?? 0
+                if effectiveScore > 0 {
+                    if effectiveScore > prevAppScore || unreadSequenceByBundleID[entry.bundleIdentifier] == nil {
+                        unreadUpdateSequence += 1
+                        unreadSequenceByBundleID[entry.bundleIdentifier] = unreadUpdateSequence
+                        unreadUpdatedAtByBundleID[entry.bundleIdentifier] = Date()
+                    }
+                } else {
+                    unreadSequenceByBundleID.removeValue(forKey: entry.bundleIdentifier)
+                    unreadUpdatedAtByBundleID.removeValue(forKey: entry.bundleIdentifier)
+                }
+                previousUnreadByBundleID[entry.bundleIdentifier] = effectiveScore
+
                 list.append(
                     TrackedApp(
                         bundleIdentifier: entry.bundleIdentifier,
@@ -316,9 +365,12 @@ final class DockNestStore: ObservableObject {
             nextFolderMap[folder.id] = list
 
             // Trigger gentle visual bounce animation on our Liquid Glass Dock when unread genuinely increases
+            // (respecting folder bounce setting AND active Focus Profile mute/hide rules).
             let currentTotal = list.reduce(0) { $0 + $1.unreadCount } + (list.contains(where: { $0.hasUnreadDot }) ? 1 : 0)
             let prevTotal = previousTotalUnreadByFolder[folder.id] ?? currentTotal
-            if allowBounce && folder.bounceOnNewBadge && currentTotal > prevTotal {
+            let hiddenByProfile = activeProfile?.hiddenFolderIDs.contains(folder.id) ?? false
+            let muted = isFolderMuted(folder.id)
+            if allowBounce && !hiddenByProfile && !muted && currentTotal > prevTotal {
                 triggerFolderBounce(folder.id)
             }
             previousTotalUnreadByFolder[folder.id] = currentTotal
@@ -412,9 +464,9 @@ final class DockNestStore: ObservableObject {
             dockRunningApps = runningItems
         }
 
-        // 4. Merge folders + pinned apps into one unified sortable list respecting config.dockItemOrder
+        // 4. Merge visible folders + pinned apps into one unified sortable list respecting config.dockItemOrder
         if !isDraggingDockItem {
-            let builtMain = buildOrderedMainEntries(folders: config.folders, pinnedApps: pinnedItems)
+            let builtMain = buildOrderedMainEntries(folders: visibleFolders, pinnedApps: pinnedItems)
             if builtMain != dockMainEntries {
                 dockMainEntries = builtMain
             }
@@ -465,7 +517,7 @@ final class DockNestStore: ObservableObject {
         ids.insert(moved, at: toIdx)
 
         config.dockItemOrder = ids
-        dockMainEntries = buildOrderedMainEntries(folders: config.folders, pinnedApps: dockPinnedApps)
+        dockMainEntries = buildOrderedMainEntries(folders: visibleFolders, pinnedApps: dockPinnedApps)
         saveConfig()
     }
 
@@ -669,6 +721,437 @@ final class DockNestStore: ObservableObject {
         }
     }
 
+    func forceQuitApp(bundleIdentifier: String) {
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier) {
+            app.forceTerminate()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.refreshNow()
+        }
+    }
+
+    func hideApp(bundleIdentifier: String) {
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier) {
+            app.hide()
+        }
+    }
+
+    func unhideApp(bundleIdentifier: String) {
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier) {
+            app.unhide()
+            app.activate(options: [.activateIgnoringOtherApps])
+        }
+    }
+
+    func isAppHidden(bundleIdentifier: String) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first?.isHidden ?? false
+    }
+
+    func showInFinder(appPath: String) {
+        let url = URL(fileURLWithPath: appPath)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func openFiles(_ urls: [URL], withAppPath appPath: String, appName: String) {
+        guard !urls.isEmpty else { return }
+        let appURL = URL(fileURLWithPath: appPath)
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: cfg) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.lastActionMessage = self.l10n.toastOpenedWithApp(urls.count, appName)
+            }
+        }
+    }
+
+    func moveFilesToTrash(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var trashedCount = 0
+        for url in urls {
+            do {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                trashedCount += 1
+            } catch {
+                // Skip protected or missing files safely
+            }
+        }
+        if trashedCount > 0 {
+            lastActionMessage = l10n.toastTrashedFiles(trashedCount)
+        }
+    }
+
+    func emptyTrashWithConfirmation() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = l10n.ctxEmptyTrash
+        alert.informativeText = l10n.ctxEmptyTrashConfirmMsg
+        alert.addButton(withTitle: l10n.ctxEmptyTrash)
+        alert.addButton(withTitle: l10n.cancelBtn)
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            proc.arguments = ["-e", "tell application \"Finder\" to empty the trash"]
+            try? proc.run()
+            proc.waitUntilExit()
+        }
+    }
+
+    func launchAllApps(inFolderID folderID: String) {
+        guard let folder = config.folders.first(where: { $0.id == folderID }) else { return }
+        for entry in folder.apps {
+            let url = URL(fileURLWithPath: entry.appPath)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = false
+            NSWorkspace.shared.openApplication(at: url, configuration: cfg, completionHandler: nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.refreshNow()
+        }
+    }
+
+    func hideAllApps(inFolderID folderID: String) {
+        guard let folder = config.folders.first(where: { $0.id == folderID }) else { return }
+        for entry in folder.apps {
+            hideApp(bundleIdentifier: entry.bundleIdentifier)
+        }
+    }
+
+    func quitAllApps(inFolderID folderID: String) {
+        guard let folder = config.folders.first(where: { $0.id == folderID }) else { return }
+        for entry in folder.apps {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: entry.bundleIdentifier) {
+                app.terminate()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.refreshNow()
+        }
+    }
+
+    func toggleFolderBounceMute(folderID: String) {
+        guard let idx = config.folders.firstIndex(where: { $0.id == folderID }) else { return }
+        config.folders[idx].bounceOnNewBadge.toggle()
+        saveConfig()
+        rebuildDerivedStateSync()
+    }
+
+    // MARK: - Unread Hotkey Jumping & Cycling
+
+    /// Returns badged apps across visible folders sorted by most recent badge increase first.
+    func orderedUnreadApps(includeMuted: Bool = false) -> [TrackedApp] {
+        var candidates: [TrackedApp] = []
+        var seen = Set<String>()
+        for folder in visibleFolders {
+            if !includeMuted && isFolderMuted(folder.id) { continue }
+            for app in trackedApps(for: folder.id) where app.hasAnyUnread {
+                if seen.insert(app.bundleIdentifier).inserted {
+                    candidates.append(app)
+                }
+            }
+        }
+        return candidates.sorted { lhs, rhs in
+            let lSeq = unreadSequenceByBundleID[lhs.bundleIdentifier] ?? 0
+            let rSeq = unreadSequenceByBundleID[rhs.bundleIdentifier] ?? 0
+            if lSeq != rSeq { return lSeq > rSeq }
+            if lhs.unreadCount != rhs.unreadCount { return lhs.unreadCount > rhs.unreadCount }
+            return lhs.name < rhs.name
+        }
+    }
+
+    func nextUnreadAppToActivate(frontmostBundleID: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) -> TrackedApp? {
+        let ordered = orderedUnreadApps()
+        guard !ordered.isEmpty else { return nil }
+        if ordered.count > 1, let front = frontmostBundleID, ordered[0].bundleIdentifier == front {
+            return ordered[1]
+        }
+        return ordered[0]
+    }
+
+    @discardableResult
+    func jumpToLatestUnreadApp(frontmostBundleID: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) -> TrackedApp? {
+        guard let target = nextUnreadAppToActivate(frontmostBundleID: frontmostBundleID) else {
+            lastActionMessage = l10n.hotkeyNoUnreadToast
+            return nil
+        }
+        activateApp(target)
+        lastActionMessage = l10n.hotkeyJumpedToast(target.name)
+        return target
+    }
+
+    func primaryFolderIDForHotKey() -> String? {
+        let visible = visibleFolders
+        guard !visible.isEmpty else { return nil }
+        // Prefer visible folder containing the most recent unread app
+        if let latest = orderedUnreadApps().first,
+           let owner = visible.first(where: { f in trackedApps(for: f.id).contains(where: { $0.bundleIdentifier == latest.bundleIdentifier }) }) {
+            return owner.id
+        }
+        if let sel = selectedFolderID, visible.contains(where: { $0.id == sel }) {
+            return sel
+        }
+        return visible.first?.id
+    }
+
+    // MARK: - iOS-Style Drag Merge & Pop-Out
+
+    func moveAppIntoFolder(bundleIdentifier: String, name: String, appPath: String, folderID: String) {
+        guard let folder = config.folders.first(where: { $0.id == folderID }) else { return }
+        addApp(bundleIdentifier: bundleIdentifier, name: name, appPath: appPath, toFolderID: folderID)
+        config.dockItemOrder.removeAll { $0 == "app:\(bundleIdentifier)" }
+        saveConfig()
+        rebuildDerivedStateSync()
+        lastActionMessage = l10n.toastMovedToFolder(name, folder.name)
+    }
+
+    @discardableResult
+    func createFolderMergingApps(first: StoredAppEntry, second: StoredAppEntry, targetAppKey: String? = nil) -> FolderGroupConfig {
+        seededDefaultFolderIDOnMissingConfig = nil
+        let folderName = "\(first.name) · \(second.name)"
+        let folder = FolderGroupConfig.makeDefault(
+            name: folderName,
+            theme: .frost,
+            symbolName: "square.grid.2x2.fill",
+            apps: [first, second]
+        )
+        config.folders.append(folder)
+        let newKey = "folder:\(folder.id)"
+        if let targetKey = targetAppKey, let idx = config.dockItemOrder.firstIndex(of: targetKey) {
+            config.dockItemOrder[idx] = newKey
+        } else if !config.dockItemOrder.isEmpty {
+            config.dockItemOrder.insert(newKey, at: 0)
+        }
+        config.dockItemOrder.removeAll { $0 == "app:\(first.bundleIdentifier)" || $0 == "app:\(second.bundleIdentifier)" }
+        selectedFolderID = folder.id
+        saveConfig()
+        rebuildDerivedStateSync()
+        refreshNow()
+        lastActionMessage = l10n.toastCreatedMergedFolder(folder.name)
+        return folder
+    }
+
+    func moveAppOutToMainDock(bundleIdentifier: String, fromFolderID folderID: String) {
+        let appName = config.folders
+            .first(where: { $0.id == folderID })?
+            .apps.first(where: { $0.bundleIdentifier == bundleIdentifier })?.name ?? bundleIdentifier
+        removeApp(bundleIdentifier: bundleIdentifier, fromFolderID: folderID)
+        lastActionMessage = l10n.toastMovedBackToDock(appName)
+    }
+
+    // MARK: - Focus Profiles
+
+    func setActiveProfile(_ id: String?) {
+        if let id, config.focusProfiles.contains(where: { $0.id == id }) {
+            config.activeProfileID = id
+        } else {
+            config.activeProfileID = nil
+        }
+        saveConfig()
+        rebuildDerivedStateSync()
+    }
+
+    @discardableResult
+    func createFocusProfile(
+        name: String,
+        symbolName: String = "briefcase.fill",
+        hiddenFolderIDs: [String] = [],
+        mutedFolderIDs: [String] = []
+    ) -> FocusProfile {
+        let profile = FocusProfile(
+            name: name,
+            symbolName: symbolName,
+            hiddenFolderIDs: hiddenFolderIDs,
+            mutedFolderIDs: mutedFolderIDs
+        )
+        config.focusProfiles.append(profile)
+        saveConfig()
+        return profile
+    }
+
+    func updateFocusProfile(_ updated: FocusProfile) {
+        guard let idx = config.focusProfiles.firstIndex(where: { $0.id == updated.id }) else { return }
+        config.focusProfiles[idx] = updated
+        saveConfig()
+        rebuildDerivedStateSync()
+    }
+
+    func deleteFocusProfile(id: String) {
+        config.focusProfiles.removeAll { $0.id == id }
+        if config.activeProfileID == id {
+            config.activeProfileID = nil
+        }
+        saveConfig()
+        rebuildDerivedStateSync()
+    }
+
+    func seedPresetFocusProfilesIfEmpty() {
+        guard config.focusProfiles.isEmpty else { return }
+        let firstFolderIDs = config.folders.first.map { [$0.id] } ?? []
+        _ = createFocusProfile(
+            name: l10n.focusProfileWorkDefault,
+            symbolName: "briefcase.fill",
+            hiddenFolderIDs: [],
+            mutedFolderIDs: []
+        )
+        _ = createFocusProfile(
+            name: l10n.focusProfileOffWorkDefault,
+            symbolName: "moon.stars.fill",
+            hiddenFolderIDs: firstFolderIDs,
+            mutedFolderIDs: firstFolderIDs
+        )
+    }
+
+    // MARK: - Startup, Display, Visibility, Hover, Preview & Hotkey Settings
+
+    func setSilentLaunchOnStartup(_ enabled: Bool) {
+        config.silentLaunchOnStartup = enabled
+        saveConfig()
+    }
+
+    func setDockVisibilityMode(_ mode: DockVisibilityMode) {
+        config.dockVisibilityMode = mode
+        saveConfig()
+        onDisplayOrVisibilityChanged?()
+    }
+
+    func setDockDisplayMode(_ mode: DockDisplayMode) {
+        config.dockDisplayMode = mode
+        saveConfig()
+        onDisplayOrVisibilityChanged?()
+    }
+
+    func setPreferredDisplayID(_ id: UInt32?) {
+        config.preferredDisplayID = id
+        saveConfig()
+        onDisplayOrVisibilityChanged?()
+    }
+
+    func setHoverToOpenFolder(_ enabled: Bool) {
+        config.hoverToOpenFolder = enabled
+        saveConfig()
+    }
+
+    func setHoverOpenDelayMs(_ ms: Int) {
+        config.hoverOpenDelayMs = max(100, min(ms, 800))
+        saveConfig()
+    }
+
+    func setEnableWindowPreview(_ enabled: Bool) {
+        config.enableWindowPreview = enabled
+        saveConfig()
+    }
+
+    func setJumpUnreadHotKey(_ shortcut: GlobalHotKeyShortcut) {
+        config.jumpUnreadHotKey = shortcut
+        saveConfig()
+        onHotKeysChanged?()
+    }
+
+    func setToggleFolderHotKey(_ shortcut: GlobalHotKeyShortcut) {
+        config.toggleFolderHotKey = shortcut
+        saveConfig()
+        onHotKeysChanged?()
+    }
+
+    // MARK: - Config Export / Import (JSON Backup & Migration)
+
+    func exportConfigData(appVersion: String = UpdateCheckerService.currentAppVersion) throws -> Data {
+        try ConfigStorage.exportJSON(config: config, appVersion: appVersion)
+    }
+
+    @discardableResult
+    func importConfigData(_ data: Data) throws -> Int {
+        let imported = try ConfigStorage.parseImportedJSON(data: data)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: configFileURL.path) {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let stamp = formatter.string(from: Date())
+            let backupURL = configFileURL.deletingLastPathComponent()
+                .appendingPathComponent("config.pre-import-\(stamp).json")
+            try? fm.copyItem(at: configFileURL, to: backupURL)
+        }
+        // Keep current live takeover flag aligned with actual native Dock state so import never creates overlap drift
+        var applied = imported
+        applied.takeoverNativeDock = NativeDockTakeoverManager.isTakeoverActive
+        isConfigSaveLockedForCorruption = false
+        corruptedConfigURL = nil
+        config = applied
+        selectedFolderID = applied.folders.first?.id
+        saveConfig()
+        rebuildDerivedStateSync()
+        onHotKeysChanged?()
+        onDisplayOrVisibilityChanged?()
+        refreshNow()
+        lastActionMessage = l10n.toastConfigImported(applied.folders.count)
+        return applied.folders.count
+    }
+
+    func presentExportConfigPanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd"
+        panel.nameFieldStringValue = "DockNest-Backup-\(formatter.string(from: Date())).json"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try exportConfigData()
+            try data.write(to: url, options: .atomic)
+            lastActionMessage = l10n.toastConfigExported
+        } catch {
+            lastActionMessage = error.localizedDescription
+        }
+    }
+
+    func presentImportConfigPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            _ = try importConfigData(data)
+        } catch {
+            lastActionMessage = l10n.toastConfigImportFailed
+        }
+    }
+
+    // MARK: - Native GitHub Releases Update Checker
+
+    func checkForUpdates() {
+        updateOutcome = .checking
+        UpdateCheckerService.checkForUpdates { [weak self] outcome in
+            Task { @MainActor in
+                self?.updateOutcome = outcome
+            }
+        }
+    }
+
+    func downloadVerifiedUpdate() {
+        guard case .available(let info) = updateOutcome else { return }
+        updateOutcome = .downloading(progress: 0.25, version: info.version)
+        UpdateCheckerService.downloadAndVerifyDMG(info: info) { [weak self] outcome in
+            Task { @MainActor in
+                self?.updateOutcome = outcome
+                if case .downloadedAndVerified(let fileURL, _) = outcome {
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                }
+            }
+        }
+    }
+
+    func openDownloadedUpdate() {
+        guard case .downloadedAndVerified(let fileURL, _) = updateOutcome else { return }
+        NSWorkspace.shared.open(fileURL)
+    }
+
     func openFinder() {
         if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
             finder.activate(options: [.activateIgnoringOtherApps])
@@ -827,8 +1310,17 @@ final class DockNestStore: ObservableObject {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        LaunchAtLoginManager.setEnabled(enabled)
-        launchAtLogin = LaunchAtLoginManager.isEnabled
+        let res = LaunchAtLoginManager.setEnabled(enabled)
+        launchAtLoginStatus = res.status
+        launchAtLogin = (res.status == .enabled)
+        if let err = res.errorMessage, !res.succeeded {
+            lastActionMessage = err
+        }
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        launchAtLoginStatus = LaunchAtLoginManager.status
+        launchAtLogin = (launchAtLoginStatus == .enabled)
     }
 
     func simulateIncomingMessage(forFolderID folderID: String? = nil) {

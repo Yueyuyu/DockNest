@@ -316,4 +316,316 @@ struct L10n {
     var corruptedConfigRecovered: String {
         pick("已备份损坏配置文件并恢复默认配置", "Backed up corrupted config and restored defaults", "破損ファイルをバックアップして初期化しました", "손상된 설정을 백업하고 기본값으로 복원했습니다")
     }
+
+    // MARK: - v0.5.0 Startup, Behavior, Display, Hotkeys, Profiles, Preview, Updates, Backup
+
+    // Launch at Login & Silent Launch
+    var generalStartupSection: String {
+        pick("启动与系统集成", "Startup & Updates", "起動とアップデート", "시작 및 업데이트")
+    }
+    var launchAtLoginLabel: String {
+        pick("开机自动启动", "Launch at Login", "ログイン時に自動起動", "로그인 시 자동 실행")
+    }
+    var launchAtLoginNeedsApproval: String {
+        pick("需在系统「登录项」中允许", "Needs approval in Login Items", "システム設定「ログイン項目」で許可が必要", "시스템 설정「로그인 항목」에서 허용 필요")
+    }
+    var openLoginItemsBtn: String {
+        pick("打开登录项", "Open Login Items", "ログイン項目を開く", "로그인 항목 열기")
+    }
+    var silentLaunchLabel: String {
+        pick("静默启动（不弹工作台）", "Silent startup (hide Studio)", "サイレント起動（Studio を非表示）", "조용히 시작 (스튜디오 창 숨김)")
+    }
+
+    // Visibility & Auto-hide
+    var behaviorDisplaySection: String {
+        pick("显示、隐藏与交互行为", "Display & Dock Behavior", "表示・自動非表示・操作", "표시 · 자동 숨김 · 동작")
+    }
+    var dockVisibilityLabel: String {
+        pick("程序坞显示策略", "Dock Visibility", "Dock 表示モード", "Dock 표시 방식")
+    }
+    func dockVisibilityName(_ mode: DockVisibilityMode) -> String {
+        switch mode {
+        case .alwaysShow:
+            return pick("始终显示", "Always Show", "常に表示", "항상 표시")
+        case .autoHideOnFullscreen:
+            return pick("全屏自动避让", "Hide in Fullscreen", "フルスクリーン時非表示", "전체 화면 시 자동 숨김")
+        case .autoHideAlways:
+            return pick("智能自动隐藏", "Auto-Hide", "自動で隠す", "자동 숨김")
+        }
+    }
+    var dockVisibilityHint: String {
+        pick(
+            "全屏看视频或写代码时自动收起；「智能自动隐藏」下将鼠标移到屏幕底部边缘即可滑出。",
+            "Automatically hides for fullscreen apps. In Auto-Hide mode, move cursor to the bottom screen edge to reveal.",
+            "フルスクリーン時は自動で退避します。「自動で隠す」では画面下端へカーソルを移動すると表示されます。",
+            "전체 화면 앱에서는 자동으로 숨겨집니다. 「자동 숨김」에서는 화면 아래쪽 가장자리로 커서를 옮기면 나타납니다."
+        )
+    }
+
+    // Multi-Monitor
+    var multiDisplayLabel: String {
+        pick("多显示器策略", "Multi-Display", "マルチディスプレイ", "다중 디스플레이")
+    }
+    func dockDisplayModeName(_ mode: DockDisplayMode) -> String {
+        switch mode {
+        case .primaryScreen:
+            return pick("固定主屏", "Primary Screen", "メイン画面に固定", "기본 화면 고정")
+        case .followMouse:
+            return pick("跟随鼠标所在屏", "Follow Mouse", "マウス追従", "마우스 화면 따라가기")
+        case .specificScreen:
+            return pick("指定显示器", "Specific Display", "指定ディスプレイ", "특정 디스플레이")
+        }
+    }
+    var targetDisplayPickerLabel: String {
+        pick("目标屏幕", "Target Display", "対象画面", "대상 화면")
+    }
+
+    // Hover to Open & Window Preview
+    var hoverToOpenLabel: String {
+        pick("鼠标悬停自动展开文件夹", "Hover to Open Folder", "ホバーでフォルダを自動展開", "마우스 올리면 폴더 자동 열기")
+    }
+    var hoverDelayLabel: String {
+        pick("悬停延迟", "Hover Delay", "ホバー遅延", "호버 지연")
+    }
+    var windowPreviewLabel: String {
+        pick("悬停窗口缩略图预览（可选）", "Hover Window Previews (Optional)", "ホバー時のウインドウプレビュー（任意）", "호버 시 창 미리보기 (선택 기능)")
+    }
+    var windowPreviewHint: String {
+        pick(
+            "默认关闭以保持极简权限。开启后悬停运行中的应用可预览/切换/关闭单个窗口（完整缩略图需授予「屏幕录制」权限）。",
+            "Off by default to keep permissions minimal. Enable to preview, switch, or close individual windows on hover (live thumbnails need Screen Recording).",
+            "最小権限を保つため既定でオフです。有効にすると稼働中アプリのウインドウ一覧・サムネイル切替が使えます（サムネイル表示には画面収録権限が必要）。",
+            "최소 권한 유지를 위해 기본 꺼짐 상태입니다. 켜면 실행 중인 앱 위 호버 시 창 미리보기·전환·닫기가 가능합니다 (실시간 썸네일은 화면 기록 권한 필요)."
+        )
+    }
+    var screenRecordingGranted: String {
+        pick("屏幕录制权限已就绪", "Screen Recording Ready", "画面収録権限 許可済み", "화면 기록 권한 허용됨")
+    }
+    var screenRecordingMissing: String {
+        pick("未授屏幕录制（仅显示窗口标题卡片）", "No Screen Recording (Title cards only)", "画面収録未許可（タイトルカード表示）", "화면 기록 미허용 (창 제목 카드만 표시)")
+    }
+    var grantScreenRecordingBtn: String {
+        pick("授予屏幕录制", "Grant Permission", "権限を許可", "권한 허용")
+    }
+    var noOpenWindowsLabel: String {
+        pick("当前无可见窗口", "No visible windows", "表示中のウインドウなし", "표시된 창 없음")
+    }
+
+    // Global Hotkeys
+    var hotkeysProfilesSection: String {
+        pick("全局快捷键与专注场景", "Global Hotkeys & Focus Profiles", "ショートカット＆フォーカスプロファイル", "전역 단축키 및 집중 프로필")
+    }
+    var hotkeyJumpUnreadLabel: String {
+        pick("一键直达最新红点应用", "Jump to Latest Unread App", "最新未読アプリへ即ジャンプ", "최신 미확인 앱 바로가기")
+    }
+    var hotkeyToggleFolderLabel: String {
+        pick("一键展开/收起首推文件夹", "Toggle Primary Folder Popover", "主要フォルダを即座に開閉", "대표 폴더 팝오버 열기/닫기")
+    }
+    var hotkeyNoUnreadToast: String {
+        pick("当前所有分组均无未读红点消息", "No unread badges across your folders", "未読バッジのあるアプリはありません", "현재 미확인 배지가 있는 앱이 없습니다")
+    }
+    func hotkeyJumpedToast(_ appName: String) -> String {
+        pick("已切到最新消息：\(appName)", "Jumped to unread app: \(appName)", "未読アプリへ切替: \(appName)", "미확인 앱으로 이동: \(appName)")
+    }
+
+    // Focus Profiles
+    var focusProfileLabel: String {
+        pick("当前专注场景", "Active Focus Profile", "現在のフォーカスモード", "현재 집중 프로필")
+    }
+    var focusProfileAll: String {
+        pick("全部显示（默认）", "All Folders (Default)", "すべて表示（既定）", "모두 표시 (기본)")
+    }
+    var focusProfileWorkDefault: String {
+        pick("工作专注", "Work Focus", "仕事モード", "업무 집중")
+    }
+    var focusProfileOffWorkDefault: String {
+        pick("下班免打扰", "Off-Work", "オフタイム", "퇴근 · 방해금지")
+    }
+    var addProfileBtn: String {
+        pick("+ 新建场景", "+ New Profile", "+ 新規モード", "+ 새 프로필")
+    }
+    var deleteProfileBtn: String {
+        pick("删除场景", "Delete Profile", "モード削除", "프로필 삭제")
+    }
+    var profileHideFolderTag: String {
+        pick("隐藏", "Hide", "非表示", "숨김")
+    }
+    var profileMuteFolderTag: String {
+        pick("静音红点", "Mute", "通知静音", "배지 음소거")
+    }
+    var profileHint: String {
+        pick(
+            "不同场景下可独立隐藏工作/娱乐文件夹或静音跳动，右键点击程序坞也能一键切换。",
+            "Hide work/personal folders or mute bounce per profile. Right-click the Dock anytime to switch.",
+            "モードごとに特定フォルダの非表示やバウンス静音を設定可能。Dock の右クリックからも即切替できます。",
+            "프로필별로 업무/개인 폴더 숨김 및 바운스 음소거를 설정하고 Dock 우클릭으로 빠르게 전환할 수 있습니다."
+        )
+    }
+
+    // Context Menus & iOS-Style Drag Merge / Drag Out
+    var ctxAddToFolder: String {
+        pick("收入文件夹", "Move to Folder", "フォルダへ収納", "폴더에 넣기")
+    }
+    var ctxNewWindow: String {
+        pick("打开 / 切到前台", "Open / Bring to Front", "開く / 前面へ", "열기 / 앞으로 가져오기")
+    }
+    var ctxHideApp: String {
+        pick("隐藏", "Hide", "隠す", "가리기")
+    }
+    var ctxShowApp: String {
+        pick("显示", "Show", "表示", "보이기")
+    }
+    var ctxQuitApp: String {
+        pick("退出", "Quit", "終了", "종료")
+    }
+    var ctxForceQuitApp: String {
+        pick("强制退出", "Force Quit", "強制終了", "강제 종료")
+    }
+    var ctxShowInFinder: String {
+        pick("在访达中显示", "Show in Finder", "Finder で表示", "Finder에서 보기")
+    }
+    var ctxRemoveFromDock: String {
+        pick("从程序坞移出", "Remove from Dock", "Dock から削除", "Dock에서 제거")
+    }
+    var ctxExpandFolder: String {
+        pick("展开文件夹", "Open Folder", "フォルダを開く", "폴더 열기")
+    }
+    var ctxLaunchAllInFolder: String {
+        pick("启动组内全部应用", "Launch All Apps", "内包アプリをすべて起動", "폴더 내 앱 모두 실행")
+    }
+    var ctxHideAllInFolder: String {
+        pick("隐藏组内运行中应用", "Hide Running Apps", "稼働中アプリをすべて隠す", "실행 중인 앱 모두 가리기")
+    }
+    var ctxQuitAllInFolder: String {
+        pick("退出组内运行中应用", "Quit Running Apps", "稼働中アプリをすべて終了", "실행 중인 앱 모두 종료")
+    }
+    var ctxMuteBounce: String {
+        pick("静音此组红点跳动", "Mute Badge Bounce", "このグループのバウンスを静音", "이 폴더 배지 바운스 끄기")
+    }
+    var ctxUnmuteBounce: String {
+        pick("恢复此组红点跳动", "Enable Badge Bounce", "バウンス通知を再開", "배지 바운스 다시 켜기")
+    }
+    var ctxEditFolder: String {
+        pick("在工作台编辑分组…", "Edit in Studio…", "Studio で編集…", "스튜디오에서 편집…")
+    }
+    var ctxOpenTrash: String {
+        pick("打开废纸篓", "Open Trash", "ゴミ箱を開く", "휴지통 열기")
+    }
+    var ctxEmptyTrash: String {
+        pick("清倒废纸篓…", "Empty Trash…", "ゴミ箱を空にする…", "휴지통 비우기…")
+    }
+    var ctxEmptyTrashConfirmMsg: String {
+        pick(
+            "确定要永久清倒废纸篓中的所有项目吗？此操作无法撤销。",
+            "Are you sure you want to permanently erase the items in the Trash? You cannot undo this action.",
+            "ゴミ箱内のすべての項目を完全に削除しますか？この操作は取り消せません。",
+            "휴지통의 모든 항목을 영구적으로 비우시겠습니까? 이 작업은 취소할 수 없습니다."
+        )
+    }
+    var ctxSwitchProfile: String {
+        pick("切换专注场景", "Focus Profile", "フォーカス切替", "집중 프로필 전환")
+    }
+    var ctxMoveOutToDock: String {
+        pick("移回主程序坞", "Move Back to Main Dock", "メイン Dock へ戻す", "메인 Dock으로 빼기")
+    }
+    func dropToAddFolderHint(_ folderName: String) -> String {
+        pick("松手收入「\(folderName)」", "Drop to add to \"\(folderName)\"", "ドロップして「\(folderName)」へ収納", "놓아서 \"\(folderName)\" 폴더에 넣기")
+    }
+    var dropToMergeNewFolderHint: String {
+        pick("松手合并新建文件夹", "Drop to create new folder", "ドロップして新規フォルダ作成", "놓아서 새 폴더로 합치기")
+    }
+    func toastMovedToFolder(_ appName: String, _ folderName: String) -> String {
+        pick("已将「\(appName)」收入「\(folderName)」", "Moved \"\(appName)\" into \"\(folderName)\"", "「\(appName)」を「\(folderName)」に収納しました", "\"\(appName)\" 앱을 \"\(folderName)\" 폴더에 넣었습니다")
+    }
+    func toastCreatedMergedFolder(_ folderName: String) -> String {
+        pick("已合并创建新文件夹「\(folderName)」", "Created merged folder \"\(folderName)\"", "新規フォルダ「\(folderName)」を作成しました", "새 폴더 \"\(folderName)\"를 만들었습니다")
+    }
+    func toastMovedBackToDock(_ appName: String) -> String {
+        pick("已将「\(appName)」移回主程序坞", "Moved \"\(appName)\" back to main Dock", "「\(appName)」をメイン Dock へ戻しました", "\"\(appName)\" 앱을 메인 Dock으로 이동했습니다")
+    }
+    func toastTrashedFiles(_ count: Int) -> String {
+        pick("已将 \(count) 项移到废纸篓", "Moved \(count) item(s) to Trash", "\(count) 件をゴミ箱へ移動しました", "\(count)개 항목을 휴지통으로 옮겼습니다")
+    }
+    func toastOpenedWithApp(_ count: Int, _ appName: String) -> String {
+        pick("已用「\(appName)」打开 \(count) 项文件", "Opened \(count) file(s) with \(appName)", "「\(appName)」で \(count) 件を開きました", "\"\(appName)\" 앱으로 파일 \(count)개를 열었습니다")
+    }
+
+    // Updates & Backup Import/Export
+    var checkForUpdatesBtn: String {
+        pick("检查更新", "Check for Updates", "アップデート確認", "업데이트 확인")
+    }
+    var checkingUpdatesLabel: String {
+        pick("正在检查 GitHub Releases…", "Checking GitHub Releases…", "GitHub Releases を確認中…", "GitHub Releases 확인 중…")
+    }
+    func upToDateLabel(_ version: String) -> String {
+        pick("已是最新版本（v\(version)）", "Up to date (v\(version))", "最新バージョンです（v\(version)）", "최신 버전입니다 (v\(version))")
+    }
+    func updateAvailableLabel(_ version: String) -> String {
+        pick("发现新版本 v\(version)", "New version v\(version) available", "新バージョン v\(version) が利用可能", "새 버전 v\(version) 사용 가능")
+    }
+    var downloadVerifiedDmgBtn: String {
+        pick("下载并校验 DMG", "Download & Verify DMG", "DMG をダウンロード＆検証", "DMG 다운로드 및 검증")
+    }
+    var openReleasePageBtn: String {
+        pick("查看更新日志", "Release Notes", "リリースノート", "릴리스 노트")
+    }
+    var downloadingUpdateLabel: String {
+        pick("正在下载并校验 SHA-256…", "Downloading & verifying SHA-256…", "ダウンロード＆SHA-256 検証中…", "다운로드 및 SHA-256 검증 중…")
+    }
+    func updateDownloadedLabel(_ version: String) -> String {
+        pick("v\(version) 已校验下载至「下载」目录", "v\(version) verified & saved to Downloads", "v\(version) を検証済みでダウンロード完了", "v\(version) 검증 완료 · 다운로드 폴더에 저장됨")
+    }
+    var openDownloadedDmgBtn: String {
+        pick("打开安装包", "Open DMG", "DMG を開く", "DMG 열기")
+    }
+    var configBackupSection: String {
+        pick("配置备份与迁移", "Config Backup & Migration", "設定のバックアップ・移行", "설정 백업 및 마이그레이션")
+    }
+    var exportConfigBtn: String {
+        pick("导出配置 JSON…", "Export JSON…", "JSON を書き出す…", "JSON 내보내기…")
+    }
+    var importConfigBtn: String {
+        pick("导入配置 JSON…", "Import JSON…", "JSON を読み込む…", "JSON 가져오기…")
+    }
+    var toastConfigExported: String {
+        pick("已导出 DockNest 配置文件", "Exported DockNest configuration", "設定ファイルを書き出しました", "DockNest 설정 파일을 내보냈습니다")
+    }
+    func toastConfigImported(_ folderCount: Int) -> String {
+        pick("已导入配置（共 \(folderCount) 个分组），原配置已自动备份", "Imported \(folderCount) folder(s) (previous config backed up)", "設定を読み込みました（\(folderCount) フォルダ・旧設定はバックアップ済み）", "설정 가져오기 완료 (\(folderCount)개 폴더 · 기존 설정 자동 백업됨)")
+    }
+    var toastConfigImportFailed: String {
+        pick("导入失败：配置文件格式无效", "Import failed: invalid config file", "読み込み失敗：設定ファイルの形式が不正です", "가져오기 실패: 올바르지 않은 설정 파일입니다")
+    }
+    var livePopoverPreviewTitle: String {
+        pick("弹窗效果实时预览", "Live Popover Preview", "ポップオーバー実時プレビュー", "팝오버 실시간 미리보기")
+    }
+    func livePopoverPreviewBadge(style: FolderPopoverStyle, cols: Int, rows: Int, count: Int) -> String {
+        switch style {
+        case .compactGrid:
+            return pick(
+                "自适应宫格 · \(cols)×\(rows)（含标题栏）",
+                "Smart Grid · \(cols)×\(rows) (with header)",
+                "スマート格子 · \(cols)×\(rows)（タイトル付き）",
+                "스마트 그리드 · \(cols)×\(rows) (제목 포함)"
+            )
+        case .horizontalCapsule:
+            if rows == 1 {
+                return pick(
+                    "横向胶囊 · 单行 \(count) 应用（无冗余标题）",
+                    "Capsule · 1 row × \(count) apps (compact)",
+                    "横カプセル · 1 行 \(count) 件（省スペース）",
+                    "가로 캡슐 · 1행 \(count)개 (초컴팩트)"
+                )
+            }
+            return pick(
+                "横向胶囊 · \(cols) 列 × \(rows) 行滚动",
+                "Capsule · \(cols) cols × \(rows) rows",
+                "横カプセル · \(cols) 列 × \(rows) 行",
+                "가로 캡슐 · \(cols)열 × \(rows)행"
+            )
+        }
+    }
+    var livePopoverClickHint: String {
+        pick("点击预览图可弹出真实悬浮窗", "Click preview to open live popover", "クリックで実物ポップオーバーを表示", "미리보기 클릭 시 실제 팝오버 열기")
+    }
 }

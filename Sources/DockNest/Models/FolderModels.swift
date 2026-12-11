@@ -236,10 +236,150 @@ enum PopoverSurfaceTint: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum DockVisibilityMode: String, Codable, CaseIterable, Identifiable {
+    case alwaysShow = "alwaysShow"
+    case autoHideOnFullscreen = "autoHideOnFullscreen"
+    case autoHideAlways = "autoHideAlways"
+
+    var id: String { rawValue }
+}
+
+enum DockDisplayMode: String, Codable, CaseIterable, Identifiable {
+    case primaryScreen = "primaryScreen"
+    case followMouse = "followMouse"
+    case specificScreen = "specificScreen"
+
+    var id: String { rawValue }
+}
+
+struct FocusProfile: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var symbolName: String
+    var hiddenFolderIDs: [String]
+    var mutedFolderIDs: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, symbolName, hiddenFolderIDs, mutedFolderIDs
+    }
+
+    init(
+        id: String = UUID().uuidString,
+        name: String,
+        symbolName: String = "briefcase.fill",
+        hiddenFolderIDs: [String] = [],
+        mutedFolderIDs: [String] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.symbolName = symbolName
+        self.hiddenFolderIDs = hiddenFolderIDs
+        self.mutedFolderIDs = mutedFolderIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = (try? c.decode(String.self, forKey: .id))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = (decodedID?.isEmpty == false) ? decodedID! : UUID().uuidString
+        self.name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        let decodedSym = (try? c.decode(String.self, forKey: .symbolName))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.symbolName = (decodedSym?.isEmpty == false) ? decodedSym! : "sparkles"
+        self.hiddenFolderIDs = (try? c.decode([String].self, forKey: .hiddenFolderIDs)) ?? []
+        self.mutedFolderIDs = (try? c.decode([String].self, forKey: .mutedFolderIDs)) ?? []
+    }
+}
+
+struct GlobalHotKeyShortcut: Codable, Equatable {
+    // Standard Carbon modifier masks (compatible with RegisterEventHotKey without requiring HIToolbox in Models)
+    static let cmdMask: UInt32 = 256       // cmdKey
+    static let shiftMask: UInt32 = 512     // shiftKey
+    static let optionMask: UInt32 = 2048   // optionKey
+    static let controlMask: UInt32 = 4096  // controlKey
+
+    var enabled: Bool
+    var keyCode: UInt32
+    var modifiers: UInt32
+
+    static let defaultJumpUnread = GlobalHotKeyShortcut(enabled: true, keyCode: 46, modifiers: optionMask) // ⌥M
+    static let defaultToggleFolder = GlobalHotKeyShortcut(enabled: true, keyCode: 3, modifiers: optionMask) // ⌥F
+
+    static let jumpUnreadPresets: [GlobalHotKeyShortcut] = [
+        GlobalHotKeyShortcut(enabled: true, keyCode: 46, modifiers: optionMask),                 // ⌥M
+        GlobalHotKeyShortcut(enabled: true, keyCode: 49, modifiers: optionMask),                 // ⌥Space
+        GlobalHotKeyShortcut(enabled: true, keyCode: 18, modifiers: controlMask),                // ⌃1
+        GlobalHotKeyShortcut(enabled: true, keyCode: 46, modifiers: controlMask | optionMask)    // ⌃⌥M
+    ]
+
+    static let toggleFolderPresets: [GlobalHotKeyShortcut] = [
+        GlobalHotKeyShortcut(enabled: true, keyCode: 3, modifiers: optionMask),                  // ⌥F
+        GlobalHotKeyShortcut(enabled: true, keyCode: 2, modifiers: optionMask),                  // ⌥D
+        GlobalHotKeyShortcut(enabled: true, keyCode: 19, modifiers: controlMask),                // ⌃2
+        GlobalHotKeyShortcut(enabled: true, keyCode: 3, modifiers: controlMask | optionMask)     // ⌃⌥F
+    ]
+
+    var displayString: String {
+        var parts = ""
+        if (modifiers & Self.controlMask) != 0 { parts += "⌃" }
+        if (modifiers & Self.optionMask) != 0 { parts += "⌥" }
+        if (modifiers & Self.shiftMask) != 0 { parts += "⇧" }
+        if (modifiers & Self.cmdMask) != 0 { parts += "⌘" }
+        parts += Self.keyCodeLabel(keyCode)
+        return parts
+    }
+
+    static func keyCodeLabel(_ code: UInt32) -> String {
+        switch code {
+        case 0: return "A"
+        case 1: return "S"
+        case 2: return "D"
+        case 3: return "F"
+        case 4: return "H"
+        case 5: return "G"
+        case 6: return "Z"
+        case 7: return "X"
+        case 8: return "C"
+        case 9: return "V"
+        case 11: return "B"
+        case 12: return "Q"
+        case 13: return "W"
+        case 14: return "E"
+        case 15: return "R"
+        case 17: return "T"
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 23: return "5"
+        case 31: return "O"
+        case 32: return "U"
+        case 34: return "I"
+        case 35: return "P"
+        case 37: return "L"
+        case 38: return "J"
+        case 40: return "K"
+        case 45: return "N"
+        case 46: return "M"
+        case 49: return "Space"
+        default: return "#\(code)"
+        }
+    }
+}
+
 struct DockNestAppConfig: Codable, Equatable {
     var hasCompletedOnboarding: Bool
     var showCustomDock: Bool
     var takeoverNativeDock: Bool
+    var silentLaunchOnStartup: Bool
+    var dockVisibilityMode: DockVisibilityMode
+    var dockDisplayMode: DockDisplayMode
+    var preferredDisplayID: UInt32?
+    var hoverToOpenFolder: Bool
+    var hoverOpenDelayMs: Int
+    var enableWindowPreview: Bool
+    var jumpUnreadHotKey: GlobalHotKeyShortcut
+    var toggleFolderHotKey: GlobalHotKeyShortcut
+    var focusProfiles: [FocusProfile]
+    var activeProfileID: String?
     var dockIconSize: Double
     var dockIconSpacing: Double
     var dockSurfaceTint: DockSurfaceTint
@@ -256,6 +396,17 @@ struct DockNestAppConfig: Codable, Equatable {
         case hasCompletedOnboarding
         case showCustomDock
         case takeoverNativeDock
+        case silentLaunchOnStartup
+        case dockVisibilityMode
+        case dockDisplayMode
+        case preferredDisplayID
+        case hoverToOpenFolder
+        case hoverOpenDelayMs
+        case enableWindowPreview
+        case jumpUnreadHotKey
+        case toggleFolderHotKey
+        case focusProfiles
+        case activeProfileID
         case dockIconSize
         case dockIconSpacing
         case dockSurfaceTint
@@ -272,6 +423,17 @@ struct DockNestAppConfig: Codable, Equatable {
         hasCompletedOnboarding: Bool,
         showCustomDock: Bool,
         takeoverNativeDock: Bool,
+        silentLaunchOnStartup: Bool = false,
+        dockVisibilityMode: DockVisibilityMode = .autoHideOnFullscreen,
+        dockDisplayMode: DockDisplayMode = .primaryScreen,
+        preferredDisplayID: UInt32? = nil,
+        hoverToOpenFolder: Bool = false,
+        hoverOpenDelayMs: Int = 220,
+        enableWindowPreview: Bool = false,
+        jumpUnreadHotKey: GlobalHotKeyShortcut = .defaultJumpUnread,
+        toggleFolderHotKey: GlobalHotKeyShortcut = .defaultToggleFolder,
+        focusProfiles: [FocusProfile] = [],
+        activeProfileID: String? = nil,
         dockIconSize: Double,
         dockIconSpacing: Double,
         dockSurfaceTint: DockSurfaceTint,
@@ -286,6 +448,17 @@ struct DockNestAppConfig: Codable, Equatable {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.showCustomDock = showCustomDock
         self.takeoverNativeDock = takeoverNativeDock
+        self.silentLaunchOnStartup = silentLaunchOnStartup
+        self.dockVisibilityMode = dockVisibilityMode
+        self.dockDisplayMode = dockDisplayMode
+        self.preferredDisplayID = preferredDisplayID
+        self.hoverToOpenFolder = hoverToOpenFolder
+        self.hoverOpenDelayMs = max(100, min(hoverOpenDelayMs, 800))
+        self.enableWindowPreview = enableWindowPreview
+        self.jumpUnreadHotKey = jumpUnreadHotKey
+        self.toggleFolderHotKey = toggleFolderHotKey
+        self.focusProfiles = focusProfiles
+        self.activeProfileID = activeProfileID
         self.dockIconSize = max(32, min(dockIconSize, 68))
         self.dockIconSpacing = max(0, min(round(dockIconSpacing), 16))
         self.dockSurfaceTint = dockSurfaceTint
@@ -298,13 +471,45 @@ struct DockNestAppConfig: Codable, Equatable {
         self.dockItemOrder = dockItemOrder
     }
 
-    /// Resilient per-field decoding: unknown enum values (e.g. dockSurfaceTint / popoverSurfaceTint / language / glassTheme)
+    /// Resilient per-field decoding: unknown enum values (e.g. dockSurfaceTint / popoverSurfaceTint / language / glassTheme / visibility / display)
     /// fall back to safe field defaults without discarding saved folders.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.hasCompletedOnboarding = (try? c.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? false
         self.showCustomDock = (try? c.decode(Bool.self, forKey: .showCustomDock)) ?? true
         self.takeoverNativeDock = (try? c.decode(Bool.self, forKey: .takeoverNativeDock)) ?? false
+        self.silentLaunchOnStartup = (try? c.decode(Bool.self, forKey: .silentLaunchOnStartup)) ?? false
+        self.dockVisibilityMode = (try? c.decode(DockVisibilityMode.self, forKey: .dockVisibilityMode)) ?? .autoHideOnFullscreen
+        self.dockDisplayMode = (try? c.decode(DockDisplayMode.self, forKey: .dockDisplayMode)) ?? .primaryScreen
+        self.preferredDisplayID = try? c.decodeIfPresent(UInt32.self, forKey: .preferredDisplayID)
+        self.hoverToOpenFolder = (try? c.decode(Bool.self, forKey: .hoverToOpenFolder)) ?? false
+        let rawHoverMs = (try? c.decode(Int.self, forKey: .hoverOpenDelayMs)) ?? 220
+        self.hoverOpenDelayMs = max(100, min(rawHoverMs, 800))
+        self.enableWindowPreview = (try? c.decode(Bool.self, forKey: .enableWindowPreview)) ?? false
+        self.jumpUnreadHotKey = (try? c.decode(GlobalHotKeyShortcut.self, forKey: .jumpUnreadHotKey)) ?? .defaultJumpUnread
+        self.toggleFolderHotKey = (try? c.decode(GlobalHotKeyShortcut.self, forKey: .toggleFolderHotKey)) ?? .defaultToggleFolder
+
+        if c.contains(.focusProfiles), (try? c.decodeNil(forKey: .focusProfiles)) != true {
+            var arr = try c.nestedUnkeyedContainer(forKey: .focusProfiles)
+            var parsed: [FocusProfile] = []
+            while !arr.isAtEnd {
+                if let prof = try? arr.decode(FocusProfile.self) {
+                    parsed.append(prof)
+                } else {
+                    _ = try? arr.decode(AnyDecodableSkip.self)
+                }
+            }
+            self.focusProfiles = parsed
+        } else {
+            self.focusProfiles = []
+        }
+
+        let rawActiveProfile = (try? c.decodeIfPresent(String.self, forKey: .activeProfileID))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rawActiveProfile, !rawActiveProfile.isEmpty, self.focusProfiles.contains(where: { $0.id == rawActiveProfile }) {
+            self.activeProfileID = rawActiveProfile
+        } else {
+            self.activeProfileID = nil
+        }
 
         let rawSize = (try? c.decode(Double.self, forKey: .dockIconSize)) ?? 48
         self.dockIconSize = max(32, min(rawSize, 68))
@@ -362,6 +567,17 @@ struct DockNestAppConfig: Codable, Equatable {
         hasCompletedOnboarding: false,
         showCustomDock: true,
         takeoverNativeDock: false,
+        silentLaunchOnStartup: false,
+        dockVisibilityMode: .autoHideOnFullscreen,
+        dockDisplayMode: .primaryScreen,
+        preferredDisplayID: nil,
+        hoverToOpenFolder: false,
+        hoverOpenDelayMs: 220,
+        enableWindowPreview: false,
+        jumpUnreadHotKey: .defaultJumpUnread,
+        toggleFolderHotKey: .defaultToggleFolder,
+        focusProfiles: [],
+        activeProfileID: nil,
         dockIconSize: 48,
         dockIconSpacing: 0,
         dockSurfaceTint: .darkSmoke,
@@ -373,6 +589,13 @@ struct DockNestAppConfig: Codable, Equatable {
         folders: [],
         dockItemOrder: []
     )
+}
+
+struct ConfigExportEnvelope: Codable, Equatable {
+    var formatVersion: Int
+    var exportedAt: String
+    var appVersion: String
+    var config: DockNestAppConfig
 }
 
 enum ConfigLoadResult: Equatable {
@@ -407,6 +630,36 @@ enum ConfigStorage {
         }
     }
 
+    static func exportJSON(config: DockNestAppConfig, appVersion: String) throws -> Data {
+        let formatter = ISO8601DateFormatter()
+        let envelope = ConfigExportEnvelope(
+            formatVersion: 1,
+            exportedAt: formatter.string(from: Date()),
+            appVersion: appVersion,
+            config: config
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(envelope)
+    }
+
+    /// Accepts either a versioned `ConfigExportEnvelope` export file OR a raw `DockNestAppConfig` `config.json`.
+    static func parseImportedJSON(data: Data) throws -> DockNestAppConfig {
+        guard let rawObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "DockNest.ConfigImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid JSON object"])
+        }
+        if rawObject["config"] is [String: Any],
+           let envelope = try? JSONDecoder().decode(ConfigExportEnvelope.self, from: data) {
+            return envelope.config
+        }
+        // Require at least one recognizable DockNest key so arbitrary JSON objects are rejected cleanly
+        let recognizedKeys: Set<String> = ["folders", "dockSurfaceTint", "dockIconSize", "language", "hasCompletedOnboarding"]
+        guard !recognizedKeys.isDisjoint(with: Set(rawObject.keys)) else {
+            throw NSError(domain: "DockNest.ConfigImport", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unrecognized DockNest backup format"])
+        }
+        return try JSONDecoder().decode(DockNestAppConfig.self, from: data)
+    }
+
     private static func detectFieldFallbacks(in raw: [String: Any]) -> Bool {
         if let tint = raw["dockSurfaceTint"] as? String, DockSurfaceTint(rawValue: tint) == nil {
             return true
@@ -415,6 +668,12 @@ enum ConfigStorage {
             return true
         }
         if let lang = raw["language"] as? String, AppLanguage(rawValue: lang) == nil {
+            return true
+        }
+        if let vis = raw["dockVisibilityMode"] as? String, DockVisibilityMode(rawValue: vis) == nil {
+            return true
+        }
+        if let disp = raw["dockDisplayMode"] as? String, DockDisplayMode(rawValue: disp) == nil {
             return true
         }
         if let folders = raw["folders"] as? [[String: Any]] {
