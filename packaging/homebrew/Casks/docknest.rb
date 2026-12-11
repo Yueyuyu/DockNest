@@ -1,8 +1,8 @@
 cask "docknest" do
-  version "0.4.10"
-  sha256 "28135d2b00563a4897ccd02215585985d526d332ced6ec6d40d0cf6de219f07f"
+  version "0.5.0"
+  sha256 "e73695c69d56da3dab8e4ac88b9b5cc202226afc0a254c8a4c5912d7a174231a"
 
-  url "https://github.com/Yueyuyu/DockNest/releases/download/v#{version}/DockNest-#{version}-arm64.dmg"
+  url "https://github.com/Yueyuyu/DockNest/releases/download/v#{version}/DockNest-#{version}-universal.dmg"
   name "DockNest"
   desc "Liquid Glass macOS Dock replacement with badge-aware running-app folders"
   homepage "https://github.com/Yueyuyu/DockNest"
