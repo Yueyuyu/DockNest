@@ -20,10 +20,12 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     private var openedFolderID: String?
     private var openedViaHover: Bool = false
     private var hoverCloseTimer: Timer?
+    private var closing = false
+    private var transitionToken = 0
     private var lastAnchorX: CGFloat = 720
     private var lastDockTopY: CGFloat = 100
 
-    var isVisible: Bool { panel.isVisible }
+    var isVisible: Bool { panel.isVisible && !closing }
     var isPointerInside: Bool { viewState.isPointerInside }
 
     init(store: DockNestStore, onOpenStudio: @escaping () -> Void) {
@@ -86,7 +88,7 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
 
     func toggle(folderID: String, anchorX: CGFloat, dockTopY: CGFloat) {
         cancelHoverClose()
-        if panel.isVisible && openedFolderID == folderID && !openedViaHover {
+        if isVisible && openedFolderID == folderID && !openedViaHover {
             hide()
             return
         }
@@ -100,7 +102,7 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
 
     func openForHoverOrDrop(folderID: String, anchorX: CGFloat, dockTopY: CGFloat, openedByHover: Bool = true) {
         cancelHoverClose()
-        if panel.isVisible && openedFolderID == folderID {
+        if isVisible && openedFolderID == folderID {
             return
         }
         store.selectedFolderID = folderID
@@ -128,6 +130,8 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     }
 
     func show(anchorX: CGFloat, dockTopY: CGFloat, activateApp: Bool = true) {
+        let wasVisible = panel.isVisible
+        if !wasVisible { panel.alphaValue = 0 }
         lastAnchorX = anchorX
         lastDockTopY = dockTopY
         store.refreshNow()
@@ -138,6 +142,40 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
         } else {
             panel.orderFrontRegardless()
         }
+        animatePanel(visible: true, switching: wasVisible && !closing)
+    }
+
+    private func animatePanel(visible: Bool, switching: Bool = false) {
+        transitionToken += 1
+        let token = transitionToken
+        closing = !visible
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let duration = visible ? 0.15 : 0.10
+        let layer = panel.contentView?.layer
+        let initial = layer?.animation(forKey: "folderZoom") != nil ? layer?.presentation()?.transform : nil
+        layer?.removeAnimation(forKey: "folderZoom")
+        if !reduced, let layer, !switching {
+            let offset = lastAnchorX - panel.frame.midX
+            var small = CATransform3DMakeTranslation(offset * 0.09, -panel.frame.height * 0.045, 0)
+            small = CATransform3DScale(small, 0.91, 0.91, 1)
+            let zoom = CABasicAnimation(keyPath: "transform")
+            zoom.fromValue = NSValue(caTransform3D: initial ?? (visible ? small : CATransform3DIdentity))
+            zoom.toValue = NSValue(caTransform3D: visible ? CATransform3DIdentity : small)
+            zoom.duration = duration
+            zoom.timingFunction = CAMediaTimingFunction(name: visible ? .easeOut : .easeIn)
+            layer.add(zoom, forKey: "folderZoom")
+        }
+        if switching { panel.alphaValue = 0.62 }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            panel.animator().alphaValue = visible ? 1 : 0
+        } completionHandler: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.transitionToken == token, !visible else { return }
+                self.panel.orderOut(nil)
+                self.closing = false
+            }
+        }
     }
 
     func repositionIfVisible() {
@@ -146,7 +184,7 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     }
 
     private func applyPanelFrame(anchorX: CGFloat, dockTopY: CGFloat) {
-        let screen = NSScreen.screens.first { anchorX >= $0.frame.minX && anchorX <= $0.frame.maxX } ?? NSScreen.main
+        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: anchorX, y: dockTopY)) } ?? NSScreen.main
         let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
         let style = store.activeFolder?.popoverStyle ?? .compactGrid
@@ -174,12 +212,13 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
     }
 
     func hide() {
+        guard isVisible else { return }
         cancelHoverClose()
         openedViaHover = false
         viewState.hoveredTipID = nil
         viewState.fileDropTargetBundleID = nil
         viewState.isPointerInside = false
-        panel.orderOut(nil)
+        animatePanel(visible: false)
     }
 
     func windowDidResignKey(_ notification: Notification) {

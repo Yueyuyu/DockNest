@@ -281,6 +281,11 @@ struct StudioView: View {
                     .frame(width: 1, height: 15)
                     .padding(.horizontal, 4)
 
+                Button { store.onWorkspace?(.search) } label: {
+                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
+                }.buttonStyle(.liquidPlain).help(t.workspaceTitle).accessibilityLabel(t.workspaceTitle)
+
                 // Dedicated Appearance & Settings Tab (prevents banner layout jumps!)
                 Button {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
@@ -1217,6 +1222,12 @@ struct StudioView: View {
             Text(t.hotkeysProfilesSection)
                 .font(.system(size: 13.5, weight: .bold))
 
+            HStack {
+                Button(t.workspaceTitle) { store.onWorkspace?(.scenes) }
+                Button(WorkspaceTab.unread.label(t)) { store.onWorkspace?(.unread) }
+                Text(store.registrationStatus).font(.caption).lineLimit(3)
+            }
+            Text(t.pick("按住未读快捷键打开速览。场景静音会同时暂停跳动与轮切。", "Hold the unread shortcut for the list. Muted profiles skip alerts and cycling.", "長押しで未読一覧。ミュート時は通知と切替を停止。", "길게 눌러 목록 보기. 음소거 시 알림과 순환 중단.")).font(.caption)
             // 1. Jump to Latest Unread App Hotkey
             HStack(spacing: 10) {
                 LiquidTogglePill(
@@ -1534,7 +1545,7 @@ struct StudioView: View {
             Divider().opacity(0.28)
 
             HStack(spacing: 10) {
-                Text("DockNest v\(UpdateCheckerService.currentAppVersion)")
+                Text("DockNest v\(UpdateCheckerService.currentAppVersion) · \(Bundle.main.object(forInfoDictionaryKey: "BuildRevision") as? String ?? "local")")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
 
                 updateStatusView(t: t)
@@ -2170,6 +2181,11 @@ struct StudioView: View {
                             .interpolation(.high)
                             .frame(width: 30, height: 30)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                if let badge = app.displayBadgeText {
+                                    AppUnreadBadge(badge: badge, palette: store.popoverAdaptivePalette(systemIsDark: popIsDark), compact: true)
+                                }
+                            }
                         Text(app.name)
                             .font(.system(size: 8.5, weight: .medium))
                             .foregroundColor(primaryInk)
@@ -2182,11 +2198,11 @@ struct StudioView: View {
                     Circle()
                         .fill(iconPillFill)
                         .frame(width: 15, height: 15)
-                        .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 7)).foregroundColor(secondaryInk))
+                        .overlay(FolderReorderGlyph(ink: primaryInk, size: 8))
                     Circle()
                         .fill(iconPillFill)
                         .frame(width: 15, height: 15)
-                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7)).foregroundColor(secondaryInk))
+                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 7)).foregroundColor(primaryInk))
                 }
                 .padding(.leading, 2)
             }
@@ -2215,11 +2231,11 @@ struct StudioView: View {
                     Circle()
                         .fill(iconPillFill)
                         .frame(width: 14, height: 14)
-                        .overlay(Image(systemName: "arrow.up.arrow.down").font(.system(size: 6.5)).foregroundColor(secondaryInk))
+                        .overlay(FolderReorderGlyph(ink: primaryInk, size: 7))
                     Circle()
                         .fill(iconPillFill)
                         .frame(width: 14, height: 14)
-                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 6.5)).foregroundColor(secondaryInk))
+                        .overlay(Image(systemName: "gearshape.fill").font(.system(size: 6.5)).foregroundColor(primaryInk))
                 }
 
                 if displayApps.isEmpty {
@@ -2239,6 +2255,11 @@ struct StudioView: View {
                                     .interpolation(.high)
                                     .frame(width: 19, height: 19)
                                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                if let badge = app.displayBadgeText {
+                                    AppUnreadBadge(badge: badge, palette: store.popoverAdaptivePalette(systemIsDark: popIsDark), compact: true)
+                                }
+                            }
                                 Text(app.name)
                                     .font(.system(size: 7.5, weight: .medium))
                                     .foregroundColor(primaryInk)

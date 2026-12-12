@@ -46,7 +46,7 @@ struct L10n {
         self.lang = appLang.resolved
     }
 
-    private func pick(_ zh: String, _ en: String, _ ja: String, _ ko: String) -> String {
+    func pick(_ zh: String, _ en: String, _ ja: String, _ ko: String) -> String {
         switch lang {
         case .zh: return zh
         case .en: return en

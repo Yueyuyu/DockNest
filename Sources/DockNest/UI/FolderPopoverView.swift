@@ -499,9 +499,15 @@ struct FolderPopoverView: View {
             }
             onLayoutMetricsChanged?()
         } label: {
-            Image(systemName: viewState.isEditing ? "checkmark" : "arrow.up.arrow.down")
-                .font(.system(size: size < 24 ? 9.5 : 10.5, weight: .semibold))
-                .foregroundColor(viewState.isEditing ? .accentColor : secondaryInk)
+            Group {
+                if viewState.isEditing {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size < 24 ? 9.5 : 10.5, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                } else {
+                    FolderReorderGlyph(ink: secondaryInk, size: size < 24 ? 11 : 13)
+                }
+            }
                 .frame(width: size, height: size)
                 .background(
                     Circle().fill(viewState.isEditing ? Color.accentColor.opacity(0.22) : pillFill)
@@ -509,6 +515,7 @@ struct FolderPopoverView: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.liquidPlain)
+        .accessibilityLabel(t.reorderAppsTooltip)
         .onHover { hovering in
             viewState.hoveredTipID = hovering ? "reorder" : (viewState.hoveredTipID == "reorder" ? nil : viewState.hoveredTipID)
         }
@@ -820,6 +827,8 @@ private struct AppTileView: View {
     let onTap: () -> Void
     let onRemove: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let isDark = !palette.isLight
         let iconSize: CGFloat = compactCapsule ? 44 : 52
@@ -828,9 +837,7 @@ private struct AppTileView: View {
             ? Color.clear
             : (isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.036))
         let hoverPad = isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075)
-        let unreadRing = palette.badgeHalo.swiftUIColor
         let badgeFill = palette.badgeFill.swiftUIColor
-        let badgeText = palette.badgeText.swiftUIColor
         let runningDotColor = DockRGBColor.solveContrast(
             on: palette.baseSurface,
             base: DockRGBColor(red: 0.18, green: 0.80, blue: 0.44),
@@ -850,7 +857,7 @@ private struct AppTileView: View {
                         radius: app.hasAnyUnread ? 7 : 4,
                         y: 2.5
                     )
-                    .scaleEffect(isHovering && !isEditing ? 1.07 : 1.0)
+                    .scaleEffect(isHovering && !isEditing && !reduceMotion ? 1.07 : 1.0)
                     .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHovering)
 
                 if isEditing {
@@ -863,22 +870,7 @@ private struct AppTileView: View {
                     .buttonStyle(.liquidPlain)
                     .offset(x: 6, y: -6)
                 } else if let badge = app.displayBadgeText {
-                    Text(badge)
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundColor(badgeText)
-                        .padding(.horizontal, badge.count > 1 ? 6 : 0)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(
-                            ZStack {
-                                Capsule()
-                                    .fill(unreadRing)
-                                Capsule()
-                                    .fill(badgeFill)
-                                    .padding(1.6)
-                            }
-                        )
-                        .shadow(color: badgeFill.opacity(0.35), radius: 3.5, y: 1)
-                        .offset(x: 6, y: -5)
+                    AppUnreadBadge(badge: badge, palette: palette)
                 }
             }
 
@@ -922,5 +914,42 @@ private struct AppTileView: View {
                 onTap()
             }
         }
+    }
+}
+
+struct AppUnreadBadge: View {
+    let badge: String
+    let palette: AdaptiveSurfacePalette
+    var compact = false
+    var body: some View {
+        Text(badge).font(.system(size: compact ? 7 : 10.5, weight: .bold, design: .rounded))
+            .foregroundColor(palette.badgeText.swiftUIColor)
+            .padding(.horizontal, badge.count > 1 ? (compact ? 3 : 6) : 0)
+            .frame(minWidth: compact ? 12 : 20, minHeight: compact ? 12 : 20)
+            .background(Capsule().fill(palette.badgeFill.swiftUIColor)
+                .overlay(Capsule().strokeBorder(palette.badgeHalo.swiftUIColor, lineWidth: compact ? 1 : 1.6)))
+            .shadow(color: palette.badgeFill.swiftUIColor.opacity(0.35), radius: compact ? 1 : 3.5, y: 1)
+            .offset(x: compact ? 5 : 6, y: compact ? -3 : -5)
+    }
+}
+
+/// Both header sizes use the same strokes, independent of the system symbol palette.
+struct FolderReorderGlyph: View {
+    let ink: Color
+    let size: CGFloat
+    var body: some View {
+        Path { path in
+            for sign: CGFloat in [1, -1] {
+                let x = size * (0.5 - sign * 0.235)
+                let tip = size * (0.5 - sign * 0.38)
+                path.move(to: CGPoint(x: x, y: size - tip))
+                path.addLine(to: CGPoint(x: x, y: tip))
+                path.move(to: CGPoint(x: x - size * 0.17, y: tip + sign * size * 0.19))
+                path.addLine(to: CGPoint(x: x, y: tip))
+                path.addLine(to: CGPoint(x: x + size * 0.17, y: tip + sign * size * 0.19))
+            }
+        }
+        .stroke(ink, style: StrokeStyle(lineWidth: max(1, size * 0.12), lineCap: .round, lineJoin: .round))
+        .frame(width: size, height: size)
     }
 }

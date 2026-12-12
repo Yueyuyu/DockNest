@@ -3,6 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="DockNest"
+REVISION="${DOCKNEST_REVISION:-$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo local)}"
+if [[ -n "$(git -C "$ROOT_DIR" status --porcelain -- Sources scripts 2>/dev/null)" ]]; then REVISION="${REVISION}-dev"; fi
 VERSION_FILE="${ROOT_DIR}/VERSION"
 if [[ ! -f "${VERSION_FILE}" ]]; then
   echo "Error: VERSION file not found at ${VERSION_FILE}"
@@ -84,6 +86,8 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
+    <key>BuildRevision</key>
+    <string>${REVISION}</string>
     <key>CFBundleVersion</key>
     <string>${VERSION}</string>
     <key>LSMinimumSystemVersion</key>

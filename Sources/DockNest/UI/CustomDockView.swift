@@ -15,7 +15,11 @@ final class CustomDockUIState: ObservableObject {
     @Published var isPopOutDropActive: Bool = false
 
     var mergeHoverWorkItem: DispatchWorkItem? = nil
-    var mergeHoverCandidateIndex: Int? = nil
+    @Published var mergeHoverCandidateIndex: Int?
+    @Published var merging = false
+    var candidateStart = Date()
+    var centers: [String: CGFloat] = [:]
+    var undoRect: CGRect = .zero
 
     var isDraggingAny: Bool {
         dragSourceIndex != nil
@@ -95,22 +99,12 @@ struct CustomDockView: View {
     var onQuitDockNest: () -> Void
     var onCapsuleLocalFrameChanged: ((CGRect) -> Void)? = nil
 
-    private var iconSpacing: CGFloat {
-        max(0, min(CGFloat(store.config.dockIconSpacing), 16))
+    private var fit: DockCapacity {
+        DockCapacity(screen: targetScreenWidth(), desired: store.config.dockIconSize, gap: store.config.dockIconSpacing,
+                     main: store.dockMainEntries.count, running: store.dockRunningApps.count)
     }
-
-    private var effectiveIconSize: CGFloat {
-        let desired = CGFloat(store.config.dockIconSize)
-        let screenW = targetScreenWidth()
-        let totalIcons = CGFloat(1 + store.dockMainEntries.count + store.dockRunningApps.count + 2)
-        guard totalIcons > 0 else { return desired }
-        let maxW = screenW - 56
-        let dividerOverhead: CGFloat = store.dockRunningApps.isEmpty ? 28 : 52
-        let spacingTotal = max(0, totalIcons - 1) * iconSpacing
-        let hPadTotal: CGFloat = 34
-        let fitted = floor((maxW - dividerOverhead - spacingTotal - hPadTotal) / totalIcons)
-        return max(26, min(desired, fitted))
-    }
+    private var iconSpacing: CGFloat { fit.spacing }
+    private var effectiveIconSize: CGFloat { fit.icon }
 
     private var dockCornerRadius: CGFloat {
         max(18, round(effectiveIconSize * 0.44))
@@ -125,6 +119,7 @@ struct CustomDockView: View {
                 state: state,
                 effectiveIconSize: effectiveIconSize,
                 iconSpacing: iconSpacing,
+                fit: fit,
                 onFolderClick: onFolderClick,
                 onFolderHoverChange: onFolderHoverChange,
                 onFolderFileDragEntered: onFolderFileDragEntered,
@@ -169,7 +164,21 @@ struct CustomDockView: View {
             .padding(.bottom, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .overlay(alignment: .top) {
+            if store.showUndo && !state.isDraggingAny {
+                Button { store.undoLayout() } label: {
+                    Label(store.l10n.undoTitle, systemImage: "arrow.uturn.backward")
+                        .font(.caption.bold()).padding(.horizontal, 11).padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                }.buttonStyle(.plain).padding(.top, 1)
+                .background(GeometryReader { geo in
+                    let frame = geo.frame(in: .named("dockPanelRoot"))
+                    Color.clear.onAppear { state.undoRect = frame }.onChange(of: frame) { state.undoRect = $0 }
+                })
+            }
+        }
         .coordinateSpace(name: "dockPanelRoot")
+        .transaction { if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { $0.disablesAnimations = true } }
     }
 }
 
@@ -179,6 +188,8 @@ private struct CustomDockIconsStrip: View {
     @ObservedObject var state: CustomDockUIState
     let effectiveIconSize: CGFloat
     let iconSpacing: CGFloat
+    let fit: DockCapacity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var onFolderClick: (String) -> Void
     var onFolderHoverChange: ((String, Bool) -> Void)?
     var onFolderFileDragEntered: ((String) -> Void)?
@@ -225,7 +236,7 @@ private struct CustomDockIconsStrip: View {
 
             // 2. Zero-Ghost 120fps Physics Drag Zone + iOS-style Merge Drop
             HStack(spacing: iconSpacing) {
-                ForEach(Array(store.dockMainEntries.enumerated()), id: \.element.id) { index, entry in
+                ForEach(Array(store.dockMainEntries.prefix(fit.mainCount).enumerated()), id: \.element.id) { index, entry in
                     let isDragged = state.dragSourceIndex == index
                     let isMergeTarget = state.mergeTargetIndex == index
                     let xOffset = computedOffsetX(for: index, isDragged: isDragged)
@@ -237,6 +248,17 @@ private struct CustomDockIconsStrip: View {
                         isMergeTarget: isMergeTarget,
                         t: t
                     )
+                    .background(GeometryReader { geo in
+                        let mid = geo.frame(in: .named("dockPanelRoot")).midX
+                        Color.clear.onAppear { state.centers[entry.id] = mid }
+                            .onChange(of: mid) { state.centers[entry.id] = $0 }
+                            .onDisappear { state.centers.removeValue(forKey: entry.id) }
+                    })
+                    .overlay { dropCue(index: index) }
+                    .scaleEffect(isDragged && state.merging && !reduceMotion ? 0.24 : neighborScale(index))
+                    .opacity(isDragged && state.merging ? 0.12 : 1)
+                    .animation(.easeOut(duration: 0.16), value: state.merging)
+                    .animation(.easeOut(duration: 0.12), value: state.hoveredID)
                     .offset(x: xOffset, y: yOffset)
                     .zIndex(isDragged ? 300 : (isMergeTarget ? 220 : 1))
                     .animation(
@@ -251,10 +273,10 @@ private struct CustomDockIconsStrip: View {
             .coordinateSpace(name: "dockMainTrack")
 
             // 3. Running Unpinned Apps
-            if !store.dockRunningApps.isEmpty {
+            if fit.runningCount > 0 {
                 dockDivider
 
-                ForEach(store.dockRunningApps) { item in
+                ForEach(Array(store.dockRunningApps.prefix(fit.runningCount))) { item in
                     let slotID = "running.\(item.bundleIdentifier)"
                     dockIconSlot(
                         id: slotID,
@@ -288,6 +310,31 @@ private struct CustomDockIconsStrip: View {
             }
 
             dockDivider
+
+            if fit.overflow {
+                Menu {
+                    ForEach(Array(store.dockMainEntries.dropFirst(fit.mainCount))) { item in
+                        Button(item.title) {
+                            switch item {
+                            case .folder(let folder): onFolderClick(folder.id)
+                            case .app(let app): store.activateApp(bundleIdentifier: app.id, appPath: app.appPath)
+                            }
+                        }
+                    }
+                    ForEach(Array(store.dockRunningApps.dropFirst(fit.runningCount))) { app in
+                        Button(app.name) { store.activateApp(bundleIdentifier: app.id, appPath: app.appPath) }
+                    }
+                } label: { Image(systemName: "ellipsis.circle.fill").font(.title2).foregroundStyle(store.dockAdaptivePalette.inkPrimary.swiftUIColor) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .frame(width: effectiveIconSize)
+                .background(GeometryReader { geo in
+                    let mid = geo.frame(in: .named("dockPanelRoot")).midX
+                    Color.clear.onAppear { state.centers["sys.more"] = mid }
+                        .onChange(of: mid) { state.centers["sys.more"] = $0 }
+                        .onDisappear { state.centers.removeValue(forKey: "sys.more") }
+                })
+                .help(t.pick("更多", "More", "その他", "더 보기"))
+            }
 
             // 4. Trash (supports dropping files safely to Trash + Empty Trash context menu)
             dockIconSlot(
@@ -338,12 +385,32 @@ private struct CustomDockIconsStrip: View {
 
     // MARK: - Pure Math Zero-Jitter Offset & Gesture (+ iOS-Style Merge)
 
+    private func neighborScale(_ index: Int) -> CGFloat {
+        guard store.config.workspace.wave, !reduceMotion, !state.isDraggingAny,
+              let hover = store.dockMainEntries.firstIndex(where: { $0.id == state.hoveredID }) else { return 1 }
+        return abs(index - hover) == 1 ? 1.055 : 1
+    }
+
+    @ViewBuilder private func dropCue(index: Int) -> some View {
+        if state.mergeHoverCandidateIndex == index && !state.merging {
+            TimelineView(.animation(minimumInterval: 1 / 30.0, paused: reduceMotion || state.mergeTargetIndex != nil)) { clock in
+                let progress = state.mergeTargetIndex == index || reduceMotion ? 1 : min(1, max(0.03, clock.date.timeIntervalSince(state.candidateStart) / 0.28))
+                Circle().trim(from: 0, to: progress)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90)).frame(width: effectiveIconSize + 5, height: effectiveIconSize + 5)
+            }.allowsHitTesting(false)
+        } else if let source = state.dragSourceIndex, index == state.dragTargetIndex, source != index, state.mergeTargetIndex == nil {
+            Capsule().fill(Color.accentColor).frame(width: 3, height: effectiveIconSize)
+                .offset(x: (source < index ? 1 : -1) * slotStride / 2).allowsHitTesting(false)
+        }
+    }
+
     private func computedOffsetX(for index: Int, isDragged: Bool) -> CGFloat {
         if isDragged {
             return state.dragTranslationX
         }
         // When hovering centered over a merge target, freeze other icons in place so the drop halo stays steady
-        if state.mergeTargetIndex != nil {
+        if state.mergeHoverCandidateIndex != nil {
             return 0
         }
         guard let src = state.dragSourceIndex, let dst = state.dragTargetIndex else {
@@ -372,8 +439,8 @@ private struct CustomDockIconsStrip: View {
                 }
 
                 guard let activeSrc = state.dragSourceIndex else { return }
-                let count = store.dockMainEntries.count
-                guard count > 0, activeSrc < count else { return }
+                let count = min(fit.mainCount, store.dockMainEntries.count)
+                guard count > 0, activeSrc >= 0, activeSrc < count else { resetDragStateImmediately(); return }
 
                 let stride = slotStride
                 let minX = -CGFloat(activeSrc) * stride - 12
@@ -399,6 +466,8 @@ private struct CustomDockIconsStrip: View {
                 if sourceIsApp && nearestIdx != activeSrc && distFromCenter < 0.24 {
                     if state.mergeHoverCandidateIndex != nearestIdx {
                         state.cancelPendingMerge()
+                        state.dragTargetIndex = nearestIdx
+                        state.candidateStart = Date()
                         state.mergeHoverCandidateIndex = nearestIdx
                         let work = DispatchWorkItem {
                             guard state.dragSourceIndex == activeSrc,
@@ -432,31 +501,38 @@ private struct CustomDockIconsStrip: View {
                    src != mergeIdx,
                    case .app(let draggedApp) = store.dockMainEntries[src] {
                     let targetEntry = store.dockMainEntries[mergeIdx]
-                    resetDragStateImmediately()
-                    switch targetEntry {
-                    case .folder(let folder):
-                        store.moveAppIntoFolder(
-                            bundleIdentifier: draggedApp.bundleIdentifier,
-                            name: draggedApp.name,
-                            appPath: draggedApp.appPath,
-                            folderID: folder.id
-                        )
-                    case .app(let targetApp):
-                        let first = StoredAppEntry(
-                            bundleIdentifier: targetApp.bundleIdentifier,
-                            name: targetApp.name,
-                            appPath: targetApp.appPath
-                        )
-                        let second = StoredAppEntry(
-                            bundleIdentifier: draggedApp.bundleIdentifier,
-                            name: draggedApp.name,
-                            appPath: draggedApp.appPath
-                        )
-                        _ = store.createFolderMergingApps(
-                            first: first,
-                            second: second,
-                            targetAppKey: targetEntry.id
-                        )
+                    state.merging = true
+                    state.isSnappingBack = true
+                    state.dragTranslationX = CGFloat(mergeIdx - src) * slotStride
+                    state.dragTranslationY = 0
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : 0.16)) {
+                        guard state.dragSourceIndex == src, state.mergeTargetIndex == mergeIdx else { resetDragStateImmediately(); return }
+                        resetDragStateImmediately()
+                        switch targetEntry {
+                        case .folder(let folder):
+                            store.moveAppIntoFolder(
+                                bundleIdentifier: draggedApp.bundleIdentifier,
+                                name: draggedApp.name,
+                                appPath: draggedApp.appPath,
+                                folderID: folder.id
+                            )
+                        case .app(let targetApp):
+                            let first = StoredAppEntry(
+                                bundleIdentifier: targetApp.bundleIdentifier,
+                                name: targetApp.name,
+                                appPath: targetApp.appPath
+                            )
+                            let second = StoredAppEntry(
+                                bundleIdentifier: draggedApp.bundleIdentifier,
+                                name: draggedApp.name,
+                                appPath: draggedApp.appPath
+                            )
+                            _ = store.createFolderMergingApps(
+                                first: first,
+                                second: second,
+                                targetAppKey: targetEntry.id
+                            )
+                        }
                     }
                     return
                 }
@@ -494,6 +570,7 @@ private struct CustomDockIconsStrip: View {
     }
 
     private func resetDragStateImmediately() {
+        state.merging = false
         state.cancelPendingMerge()
         state.dragSourceIndex = nil
         state.dragTargetIndex = nil
@@ -627,11 +704,13 @@ private struct CustomDockIconsStrip: View {
                             }
                         )
                         .shadow(color: dockPalette.badgeFill.swiftUIColor.opacity(0.45), radius: 3, y: 1)
+                        .scaleEffect(isBouncing && !reduceMotion ? 1.26 : 1)
+                        .animation(.easeOut(duration: 0.14), value: isBouncing)
                         .offset(x: 5, y: -4)
                 }
             }
-            .scaleEffect(isDropHighlighted ? 1.15 : (isDragging ? 1.08 : (hovered ? 1.14 : 1.0)))
-            .offset(y: isDragging ? 0 : (hovered ? -8 : (isBouncing ? -10 : 0)))
+            .scaleEffect(reduceMotion ? 1 : isDropHighlighted ? 1.15 : (isDragging ? 1.08 : (hovered ? 1.14 : 1.0)))
+            .offset(y: reduceMotion || isDragging || !hovered ? 0 : -8)
             .animation(.spring(response: 0.20, dampingFraction: 0.74), value: hovered)
             .animation(.spring(response: 0.18, dampingFraction: 0.78), value: isDragging)
             .animation(.spring(response: 0.20, dampingFraction: 0.76), value: isDropHighlighted)
@@ -686,6 +765,9 @@ private struct CustomDockIconsStrip: View {
         Button(folder.bounceOnNewBadge ? t.ctxMuteBounce : t.ctxUnmuteBounce) {
             store.toggleFolderBounceMute(folderID: folder.id)
         }
+        Button((store.config.workspace.excludedFromUnread.contains(folder.id) ? "" : "✓ ") + t.pick("参与未读轮切", "Include in unread cycling", "未読切替に含める", "읽지 않은 앱 순환")) {
+            store.toggleUnreadParticipation(folder.id)
+        }
         Button(t.menuSimulate) { store.simulateIncomingMessage(forFolderID: folder.id) }
         Divider()
         Button(t.ctxEditFolder) {
@@ -738,6 +820,10 @@ private struct CustomDockIconsStrip: View {
     @ViewBuilder
     private func profileAndDockMenuItems(t: L10n) -> some View {
         Button(t.menuOpenStudio) { onOpenStudio() }
+        ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+            Button(tab.label(t)) { store.onWorkspace?(tab) }
+        }
+        Button(t.undoTitle) { store.undoLayout() }.disabled(!store.canUndoLayout)
 
         if !store.config.focusProfiles.isEmpty {
             Menu(t.ctxSwitchProfile) {

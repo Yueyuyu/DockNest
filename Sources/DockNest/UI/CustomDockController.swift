@@ -22,6 +22,8 @@ final class CustomDockController: NSObject {
     private let store: DockNestStore
     private let viewState = CustomDockUIState()
     private var cancellables = Set<AnyCancellable>()
+    private let additional = AdditionalDocks()
+    private var fullScreenCache: [UInt32: (time: TimeInterval, result: Bool)] = [:]
     private var screenObserver: NSObjectProtocol?
     private var workspaceActivateObserver: NSObjectProtocol?
     private var workspaceSpaceObserver: NSObjectProtocol?
@@ -217,7 +219,8 @@ final class CustomDockController: NSObject {
     static func shouldCaptureMouse(point: NSPoint, capsuleScreenRect: NSRect, isDragging: Bool) -> Bool {
         if isDragging { return true }
         guard !capsuleScreenRect.isEmpty else { return false }
-        return capsuleScreenRect.contains(point)
+        let r = min(18, capsuleScreenRect.height / 2)
+        return CGPath(roundedRect: capsuleScreenRect, cornerWidth: r, cornerHeight: r, transform: nil).contains(point)
     }
 
     /// Pure fullscreen detection predicate handling both notched MacBooks (e.g. Y=33, H=949 on 1512x982)
@@ -251,6 +254,7 @@ final class CustomDockController: NSObject {
     }
 
     func hide() {
+        additional.closeAll()
         cancelHoverTimers()
         panel.orderOut(nil)
     }
@@ -268,6 +272,11 @@ final class CustomDockController: NSObject {
         return panel.frame.minY + iconSize + 30
     }
 
+    func folderCenterX(_ id: String) -> CGFloat {
+        guard let local = viewState.centers["folder:" + id] ?? viewState.centers["sys.more"] else { return dockCenterScreenX }
+        return panel.frame.minX + local
+    }
+
     var dockCenterScreenX: CGFloat {
         if visibleCapsuleScreenRect.width > 10 {
             return visibleCapsuleScreenRect.midX
@@ -278,6 +287,13 @@ final class CustomDockController: NSObject {
     func resolvedTargetScreen(mouseLocation: NSPoint = NSEvent.mouseLocation) -> NSScreen? {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return NSScreen.main }
+        if store.config.dockDisplayMode == .followMouse, !store.config.workspace.screenProfiles.isEmpty {
+            let free = screens.filter { screen in
+                guard let id = Self.displayID(for: screen) else { return true }
+                return store.config.workspace.screenProfiles[String(id)] == nil
+            }
+            return free.first(where: { $0.frame.contains(mouseLocation) }) ?? free.first ?? screens.first
+        }
         let displays = Self.connectedDisplays()
         guard let target = Self.resolveTargetDisplay(
             mode: store.config.dockDisplayMode,
@@ -355,6 +371,7 @@ final class CustomDockController: NSObject {
     }
 
     private func handlePointerLocationUpdate(_ loc: NSPoint) {
+        additional.route(store: store, point: loc, fullscreen: isFrontmostAppFullscreen)
         // Multi-display followMouse: switch Dock to pointer's screen when no popover or drag is active
         if store.config.dockDisplayMode == .followMouse,
            !viewState.isDraggingAny,
@@ -381,6 +398,7 @@ final class CustomDockController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.fullScreenCache.removeAll()
                 self?.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
             }
         }
@@ -391,6 +409,7 @@ final class CustomDockController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.fullScreenCache.removeAll()
                 self?.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
             }
         }
@@ -399,6 +418,7 @@ final class CustomDockController: NSObject {
             Task { @MainActor [weak self] in
                 guard let self, self.store.config.dockVisibilityMode != .alwaysShow else { return }
                 self.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
+                self.additional.route(store: self.store, point: NSEvent.mouseLocation, fullscreen: self.isFrontmostAppFullscreen)
             }
         }
     }
@@ -421,7 +441,11 @@ final class CustomDockController: NSObject {
             && mouseLocation.y >= screen.frame.minY - 2
             && mouseLocation.y <= screen.frame.minY + edgeTriggerHeight
 
-        let insideDock = !isAutoHidden && visibleCapsuleScreenRect.insetBy(dx: -8, dy: -8).contains(mouseLocation)
+        // The route to Undo keeps the Dock open without intercepting clicks in the gap.
+        let local = NSPoint(x: mouseLocation.x - panel.frame.minX, y: panel.frame.maxY - mouseLocation.y)
+        let nearUndo = store.showUndo && !viewState.undoRect.isEmpty &&
+            viewState.undoRect.insetBy(dx: -8, dy: -8).union(CGRect(x: viewState.undoRect.midX, y: capsuleLocalRect.minY, width: 1, height: 1)).contains(local)
+        let insideDock = !isAutoHidden && (nearUndo || visibleCapsuleScreenRect.insetBy(dx: -8, dy: -8).contains(mouseLocation))
         let isFullscreen = (mode == .autoHideOnFullscreen)
             ? isFrontmostAppFullscreen(on: screen)
             : false
@@ -455,7 +479,7 @@ final class CustomDockController: NSObject {
             viewState.hoveredID = nil
             panel.ignoresMouseEvents = true
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
+                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.2, 1.0)
                 panel.animator().setFrame(hiddenRect, display: true)
                 panel.animator().alphaValue = 0
@@ -467,7 +491,7 @@ final class CustomDockController: NSObject {
                 panel.orderFrontRegardless()
             }
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.24
+                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.24
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().setFrame(restingRect, display: true)
                 panel.animator().alphaValue = 1
@@ -484,7 +508,16 @@ final class CustomDockController: NSObject {
     /// Detects native macOS fullscreen windows on `screen` (including notched MacBook Pro displays
     /// where native Fullscreen Spaces start below the 33pt notch) using official `AXFullScreen` +
     /// borderless full-frame CGWindow bounds fallback.
-    private func isFrontmostAppFullscreen(on screen: NSScreen) -> Bool {
+    func isFrontmostAppFullscreen(on screen: NSScreen) -> Bool {
+        let id = Self.displayID(for: screen) ?? 0
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = fullScreenCache[id], now - cached.time < 0.35 { return cached.result }
+        let result = readFullscreen(on: screen)
+        fullScreenCache[id] = (now, result)
+        return result
+    }
+
+    private func readFullscreen(on screen: NSScreen) -> Bool {
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               front.bundleIdentifier != "com.apple.finder" else {
@@ -584,7 +617,9 @@ final class CustomDockController: NSObject {
             capsuleScreenRect: visibleCapsuleScreenRect,
             isDragging: viewState.isDraggingAny
         )
-        let shouldIgnore = !capture
+        let local = NSPoint(x: mouseLocation.x - panel.frame.minX, y: panel.frame.maxY - mouseLocation.y)
+        let overUndo = store.showUndo && Self.shouldCaptureMouse(point: local, capsuleScreenRect: viewState.undoRect, isDragging: false)
+        let shouldIgnore = !capture && !overUndo
         if panel.ignoresMouseEvents != shouldIgnore {
             panel.ignoresMouseEvents = shouldIgnore
             if shouldIgnore && viewState.hoveredID != nil {
@@ -615,6 +650,7 @@ final class CustomDockController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
+                self?.fullScreenCache.removeAll()
                 self?.reposition()
             }
         }
@@ -651,7 +687,7 @@ final class CustomDockController: NSObject {
                     }
 
                     NSAnimationContext.runAnimationGroup({ ctx in
-                        ctx.duration = 0.34
+                        ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.34
                         ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                         self.panel.animator().setFrame(targetRect, display: true)
                         self.panel.animator().alphaValue = 1
@@ -676,7 +712,7 @@ final class CustomDockController: NSObject {
                         height: startFrame.height
                     )
                     NSAnimationContext.runAnimationGroup({ ctx in
-                        ctx.duration = 0.12
+                        ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
                         ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
                         self.panel.animator().alphaValue = 0
                         self.panel.animator().setFrame(exitFrame, display: true)
@@ -727,7 +763,7 @@ final class CustomDockController: NSObject {
                 height: startFrame.height
             )
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.12
+                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
                 ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
                 panel.animator().alphaValue = 0
                 panel.animator().setFrame(exitFrame, display: true)
@@ -854,7 +890,7 @@ final class CustomDockController: NSObject {
         }
 
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.26
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.26
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
             panel.animator().setFrame(targetRect, display: true)
             panel.animator().alphaValue = 1
@@ -878,19 +914,10 @@ final class CustomDockController: NSObject {
         let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visibleFrame = screen?.visibleFrame ?? fullFrame
 
-        let desiredIconSize = CGFloat(store.config.dockIconSize)
-        let iconSpacing = max(0, min(CGFloat(store.config.dockIconSpacing), 16))
-        let totalIcons = 1 + store.dockMainEntries.count + store.dockRunningApps.count + 2
-        let dividerOverhead: CGFloat = store.dockRunningApps.isEmpty ? 28 : 52
-        let spacingTotal = CGFloat(max(0, totalIcons - 1)) * iconSpacing
-        let maxW = fullFrame.width - 56
-        let hPadTotal: CGFloat = 34
-        let effectiveIconSize = max(26, min(desiredIconSize, floor((maxW - dividerOverhead - spacingTotal - hPadTotal) / CGFloat(max(1, totalIcons)))))
-        let hPad = max(15, round(effectiveIconSize * 0.34))
-
-        let rawWidth = CGFloat(totalIcons) * effectiveIconSize + spacingTotal + dividerOverhead + hPad * 2 + 24
-        let panelWidth = min(fullFrame.width - 28, max(240, rawWidth))
-        let panelHeight = effectiveIconSize + 92
+        let fit = DockCapacity(screen: fullFrame.width, desired: store.config.dockIconSize, gap: store.config.dockIconSpacing,
+                               main: store.dockMainEntries.count, running: store.dockRunningApps.count)
+        let panelWidth = fit.width
+        let panelHeight = fit.icon + 92
 
         let originX = fullFrame.midX - panelWidth / 2.0
         let nativeDockBottomInset = visibleFrame.minY - fullFrame.minY
@@ -913,6 +940,9 @@ final class CustomDockController: NSObject {
     }
 
     func reposition(ignoreTransitionLock: Bool = false) {
+        if !store.isTransitioningTakeover {
+            additional.refresh(store: store, primary: resolvedTargetScreen(), fullscreen: isFrontmostAppFullscreen)
+        }
         guard store.config.showCustomDock else {
             panel.orderOut(nil)
             return
@@ -932,7 +962,7 @@ final class CustomDockController: NSObject {
         if needsResize {
             if hasPositionedOnce && panel.isVisible && (verticalShift > 16 || horizontalShift > 160) {
                 NSAnimationContext.runAnimationGroup({ ctx in
-                    ctx.duration = 0.22
+                    ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
                     ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                     panel.animator().setFrame(targetRect, display: true)
                 }, completionHandler: { [weak self] in

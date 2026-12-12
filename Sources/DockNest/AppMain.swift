@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var panelController: FolderPanelController!
     private var windowPreviewController: WindowPreviewPanelController!
     private var studioController: StudioWindowController!
+    private var workspace: WorkspaceController!
     private var hotKeyManager: GlobalHotKeyManager!
     private var statusItem: NSStatusItem?
     private var sigtermSource: DispatchSourceSignal?
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.windowPreviewController.hideImmediately()
                 self.panelController.toggle(
                     folderID: folderID,
-                    anchorX: mousePoint.x,
+                    anchorX: self.dockController.folderCenterX(folderID),
                     dockTopY: self.dockController.dockTopScreenY
                 )
             },
@@ -98,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.windowPreviewController.hideImmediately()
             self.panelController.openForHoverOrDrop(
                 folderID: folderID,
-                anchorX: mousePoint.x,
+                anchorX: self.dockController.folderCenterX(folderID),
                 dockTopY: self.dockController.dockTopScreenY,
                 openedByHover: openedByHover
             )
@@ -132,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             store: store,
             onPreviewFolder: { [weak self] in
                 guard let self = self, let id = self.store.activeFolder?.id else { return }
-                let midX = self.dockController.resolvedTargetScreen()?.frame.midX ?? NSScreen.main?.frame.midX ?? 720
+                let midX = self.dockController.folderCenterX(id)
                 self.panelController.toggle(
                     folderID: id,
                     anchorX: midX,
@@ -164,7 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Register official Carbon global hotkeys (zero extra permissions required)
+        workspace = WorkspaceController(store: store)
+        store.onWorkspace = { [weak self] tab in self?.workspace.show(tab) }
         hotKeyManager = GlobalHotKeyManager()
+        hotKeyManager.onStatus = { [weak self] status in self?.store.registrationStatus = status }
+        hotKeyManager.onSearch = { [weak self] in self?.workspace.show(.search) }
+        hotKeyManager.onUnreadList = { [weak self] in self?.workspace.show(.unread) }
         hotKeyManager.onJumpToUnread = { [weak self] in
             self?.store.jumpToLatestUnreadApp()
         }
@@ -174,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.windowPreviewController.hideImmediately()
             self.panelController.toggle(
                 folderID: fid,
-                anchorX: self.dockController.dockCenterScreenX,
+                anchorX: self.dockController.folderCenterX(fid),
                 dockTopY: self.dockController.dockTopScreenY
             )
         }
@@ -184,14 +190,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotKeyManager.apply(
             jumpUnread: store.config.jumpUnreadHotKey,
             toggleFolder: store.config.toggleFolderHotKey,
-            toggleStudio: store.config.toggleStudioHotKey
+            toggleStudio: store.config.toggleStudioHotKey,
+            search: store.config.workspace.searchHotKey
         )
         store.onHotKeysChanged = { [weak self] in
             guard let self else { return }
             self.hotKeyManager.apply(
                 jumpUnread: self.store.config.jumpUnreadHotKey,
                 toggleFolder: self.store.config.toggleFolderHotKey,
-                toggleStudio: self.store.config.toggleStudioHotKey
+                toggleStudio: self.store.config.toggleStudioHotKey,
+                search: self.store.config.workspace.searchHotKey
             )
         }
 
@@ -301,6 +309,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         openItem.target = self
         menu.addItem(openItem)
+        let tools = NSMenuItem(title: t.workspaceTitle, action: #selector(menuActionWorkspace), keyEquivalent: "")
+        tools.target = self
+        menu.addItem(tools)
 
         let unread = store.totalVisibleUnreadCount
         let jumpSuffix = unread > 0 ? " [\(unread > 99 ? "99+" : "\(unread)")]" : ""
@@ -373,6 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(quitItem)
     }
 
+    @objc private func menuActionWorkspace() { workspace.show(.search) }
+
     @objc private func menuActionOpenStudio() {
         studioController.showStudioOrOnboarding()
     }
@@ -387,7 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowPreviewController.hideImmediately()
         panelController.toggle(
             folderID: fid,
-            anchorX: dockController.dockCenterScreenX,
+            anchorX: dockController.folderCenterX(fid),
             dockTopY: dockController.dockTopScreenY
         )
     }

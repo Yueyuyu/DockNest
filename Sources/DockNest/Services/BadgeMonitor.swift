@@ -33,6 +33,13 @@ final class DockNestStore: ObservableObject {
     @Published var config: DockNestAppConfig
     @Published var selectedFolderID: String?
     @Published var trackedAppsByFolder: [String: [TrackedApp]] = [:]
+    @Published var registrationStatus = ""
+    @Published private(set) var canUndoLayout = false
+    @Published private(set) var showUndo = false
+    var onWorkspace: ((WorkspaceTab) -> Void)?
+    private var history: [DockLayoutUndo] = []
+    private var undoGeneration = 0
+    private var bounceGeneration = 0
     @Published var dockMainEntries: [DockMainEntry] = []
     @Published var dockPinnedApps: [DockAppItem] = []
     @Published var dockRunningApps: [DockAppItem] = []
@@ -540,7 +547,7 @@ final class DockNestStore: ObservableObject {
         var result: [DockMainEntry] = []
         var seen = Set<String>()
 
-        for key in config.dockItemOrder {
+        for key in activeOrder {
             if let entry = lookup[key], !seen.contains(key) {
                 result.append(entry)
                 seen.insert(key)
@@ -565,7 +572,7 @@ final class DockNestStore: ObservableObject {
         let moved = ids.remove(at: fromIdx)
         ids.insert(moved, at: toIdx)
 
-        config.dockItemOrder = ids
+        persistVisibleOrder(ids)
         dockMainEntries = buildOrderedMainEntries(folders: visibleFolders, pinnedApps: dockPinnedApps)
         saveConfig()
     }
@@ -579,19 +586,21 @@ final class DockNestStore: ObservableObject {
         }
         let item = dockMainEntries.remove(at: fromIdx)
         dockMainEntries.insert(item, at: toIdx)
-        config.dockItemOrder = dockMainEntries.map { $0.id }
     }
 
     /// Persists the final drag order once the user releases the mouse button.
     func commitDockOrder() {
-        config.dockItemOrder = dockMainEntries.map { $0.id }
+        persistVisibleOrder(dockMainEntries.map { $0.id })
         saveConfig()
+        rebuildDerivedStateSync()
     }
 
     private func triggerFolderBounce(_ folderID: String) {
+        bounceGeneration += 1
+        let generation = bounceGeneration
         bouncingFolderID = folderID
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            if self?.bouncingFolderID == folderID {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) { [weak self] in
+            if self?.bounceGeneration == generation {
                 self?.bouncingFolderID = nil
             }
         }
@@ -752,6 +761,7 @@ final class DockNestStore: ObservableObject {
         let suggested = suggestedFoldersProvider(L10n(fresh.language))
         fresh.folders = suggested
         seededDefaultFolderIDOnMissingConfig = suggested.count == 1 ? suggested.first?.id : nil
+        clearLayoutHistory()
         config = fresh
         selectedFolderID = fresh.folders.first?.id
         saveConfig()
@@ -777,6 +787,7 @@ final class DockNestStore: ObservableObject {
         let suggested = suggestedFoldersProvider(L10n(currentLang))
         fresh.folders = suggested
         seededDefaultFolderIDOnMissingConfig = suggested.count == 1 ? suggested.first?.id : nil
+        clearLayoutHistory()
         config = fresh
         selectedFolderID = fresh.folders.first?.id
         saveConfig()
@@ -947,7 +958,7 @@ final class DockNestStore: ObservableObject {
         var candidates: [TrackedApp] = []
         var seen = Set<String>()
         for folder in visibleFolders {
-            if !includeMuted && isFolderMuted(folder.id) { continue }
+            if !includeMuted && (config.workspace.excludedFromUnread.contains(folder.id) || activeProfile?.mutedFolderIDs.contains(folder.id) == true) { continue }
             for app in trackedApps(for: folder.id) where app.hasAnyUnread {
                 if seen.insert(app.bundleIdentifier).inserted {
                     candidates.append(app)
@@ -966,8 +977,8 @@ final class DockNestStore: ObservableObject {
     func nextUnreadAppToActivate(frontmostBundleID: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) -> TrackedApp? {
         let ordered = orderedUnreadApps()
         guard !ordered.isEmpty else { return nil }
-        if ordered.count > 1, let front = frontmostBundleID, ordered[0].bundleIdentifier == front {
-            return ordered[1]
+        if let front = frontmostBundleID, let index = ordered.firstIndex(where: { $0.bundleIdentifier == front }) {
+            return ordered[(index + 1) % ordered.count]
         }
         return ordered[0]
     }
@@ -1003,6 +1014,9 @@ final class DockNestStore: ObservableObject {
         guard let folder = config.folders.first(where: { $0.id == folderID }) else { return }
         addApp(bundleIdentifier: bundleIdentifier, name: name, appPath: appPath, toFolderID: folderID)
         config.dockItemOrder.removeAll { $0 == "app:\(bundleIdentifier)" }
+        for id in Array(config.workspace.layouts.keys) {
+            config.workspace.layouts[id]?.order.removeAll { $0 == "app:\(bundleIdentifier)" }
+        }
         saveConfig()
         rebuildDerivedStateSync()
         lastActionMessage = l10n.toastMovedToFolder(name, folder.name)
@@ -1011,6 +1025,7 @@ final class DockNestStore: ObservableObject {
     @discardableResult
     func createFolderMergingApps(first: StoredAppEntry, second: StoredAppEntry, targetAppKey: String? = nil) -> FolderGroupConfig {
         seededDefaultFolderIDOnMissingConfig = nil
+        captureLayout()
         let folderName = "\(first.name) · \(second.name)"
         let folder = FolderGroupConfig.makeDefault(
             name: folderName,
@@ -1025,7 +1040,14 @@ final class DockNestStore: ObservableObject {
         } else if !config.dockItemOrder.isEmpty {
             config.dockItemOrder.insert(newKey, at: 0)
         }
-        config.dockItemOrder.removeAll { $0 == "app:\(first.bundleIdentifier)" || $0 == "app:\(second.bundleIdentifier)" }
+        let removed = ["app:\(first.bundleIdentifier)", "app:\(second.bundleIdentifier)"]
+        config.dockItemOrder.removeAll { removed.contains($0) }
+        for id in Array(config.workspace.layouts.keys) {
+            if let targetAppKey, let index = config.workspace.layouts[id]?.order.firstIndex(of: targetAppKey) {
+                config.workspace.layouts[id]?.order[index] = newKey
+            }
+            config.workspace.layouts[id]?.order.removeAll { removed.contains($0) }
+        }
         selectedFolderID = folder.id
         saveConfig()
         rebuildDerivedStateSync()
@@ -1045,13 +1067,23 @@ final class DockNestStore: ObservableObject {
     // MARK: - Focus Profiles
 
     func setActiveProfile(_ id: String?) {
-        if let id, config.focusProfiles.contains(where: { $0.id == id }) {
-            config.activeProfileID = id
-        } else {
-            config.activeProfileID = nil
+        let valid = id.flatMap { candidate in config.focusProfiles.contains(where: { $0.id == candidate }) ? candidate : nil }
+        let target = valid.flatMap { config.workspace.layouts[$0] }
+        let previous = config.workspace.defaultDisplayLayout
+        if target != nil && previous == nil {
+            config.workspace.defaultDisplayLayout = SceneLayout(order: [], displayMode: config.dockDisplayMode,
+                displayID: config.preferredDisplayID, hiddenFolderIDs: [], screenProfiles: config.workspace.screenProfiles)
+        }
+        config.activeProfileID = valid
+        if let layout = target ?? previous {
+            config.dockDisplayMode = layout.displayMode
+            config.preferredDisplayID = layout.displayID
+            if let screens = layout.screenProfiles { config.workspace.screenProfiles = screens }
+            if target == nil { config.workspace.defaultDisplayLayout = nil }
         }
         saveConfig()
         rebuildDerivedStateSync()
+        onDisplayOrVisibilityChanged?()
         onMenuBarStateChanged?()
     }
 
@@ -1075,12 +1107,22 @@ final class DockNestStore: ObservableObject {
 
     func updateFocusProfile(_ updated: FocusProfile) {
         guard let idx = config.focusProfiles.firstIndex(where: { $0.id == updated.id }) else { return }
+        captureLayout()
         config.focusProfiles[idx] = updated
+        config.workspace.layouts[updated.id]?.hiddenFolderIDs = updated.hiddenFolderIDs
         saveConfig()
         rebuildDerivedStateSync()
     }
 
     func deleteFocusProfile(id: String) {
+        captureLayout()
+        if config.activeProfileID == id { setActiveProfile(nil) }
+        config.workspace.layouts.removeValue(forKey: id)
+        config.workspace.screenProfiles = config.workspace.screenProfiles.filter { $0.value != id }
+        for key in Array(config.workspace.layouts.keys) {
+            let screens = config.workspace.layouts[key]?.screenProfiles?.filter { $0.value != id }
+            config.workspace.layouts[key]?.screenProfiles = screens
+        }
         config.focusProfiles.removeAll { $0.id == id }
         if config.activeProfileID == id {
             config.activeProfileID = nil
@@ -1123,13 +1165,17 @@ final class DockNestStore: ObservableObject {
     }
 
     func setDockDisplayMode(_ mode: DockDisplayMode) {
+        captureLayout()
         config.dockDisplayMode = mode
+        if let id = config.activeProfileID { config.workspace.layouts[id]?.displayMode = mode }
         saveConfig()
         onDisplayOrVisibilityChanged?()
     }
 
     func setPreferredDisplayID(_ id: UInt32?) {
+        captureLayout()
         config.preferredDisplayID = id
+        if let active = config.activeProfileID { config.workspace.layouts[active]?.displayID = id }
         saveConfig()
         onDisplayOrVisibilityChanged?()
     }
@@ -1199,6 +1245,7 @@ final class DockNestStore: ObservableObject {
         applied.takeoverNativeDock = NativeDockTakeoverManager.isTakeoverActive
         isConfigSaveLockedForCorruption = false
         corruptedConfigURL = nil
+        clearLayoutHistory()
         config = applied
         selectedFolderID = applied.folders.first?.id
         saveConfig()
@@ -1352,6 +1399,7 @@ final class DockNestStore: ObservableObject {
     }
 
     func createFolder(name: String, theme: FolderGlassTheme = .frost, symbol: String = "folder.fill") -> FolderGroupConfig {
+        captureLayout()
         seededDefaultFolderIDOnMissingConfig = nil
         let folder = FolderGroupConfig.makeDefault(name: name, theme: theme, symbolName: symbol, apps: [])
         config.folders.append(folder)
@@ -1372,6 +1420,7 @@ final class DockNestStore: ObservableObject {
 
     func deleteFolder(id: String) {
         seededDefaultFolderIDOnMissingConfig = nil
+        captureLayout()
         config.folders.removeAll { $0.id == id }
         config.dockItemOrder.removeAll { $0 == "folder:\(id)" }
         if selectedFolderID == id {
@@ -1395,6 +1444,7 @@ final class DockNestStore: ObservableObject {
         seededDefaultFolderIDOnMissingConfig = nil
         guard let idx = config.folders.firstIndex(where: { $0.id == folderID }) else { return }
         guard !config.folders[idx].apps.contains(where: { $0.bundleIdentifier == bundleIdentifier }) else { return }
+        captureLayout()
         config.folders[idx].apps.append(
             StoredAppEntry(bundleIdentifier: bundleIdentifier, name: name, appPath: appPath)
         )
@@ -1410,6 +1460,7 @@ final class DockNestStore: ObservableObject {
     func removeApp(bundleIdentifier: String, fromFolderID folderID: String) {
         seededDefaultFolderIDOnMissingConfig = nil
         guard let idx = config.folders.firstIndex(where: { $0.id == folderID }) else { return }
+        captureLayout()
         config.folders[idx].apps.removeAll { $0.bundleIdentifier == bundleIdentifier }
         demoCounts.removeValue(forKey: bundleIdentifier)
         saveConfig()
@@ -1425,6 +1476,7 @@ final class DockNestStore: ObservableObject {
               let toIdx = config.folders[idx].apps.firstIndex(where: { $0.bundleIdentifier == targetBundleID }) else {
             return
         }
+        captureLayout()
         let item = config.folders[idx].apps.remove(at: fromIdx)
         config.folders[idx].apps.insert(item, at: toIdx)
         saveConfig()
@@ -1553,5 +1605,107 @@ final class DockNestStore: ObservableObject {
         var value: AnyObject?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         return status == .success ? value : nil
+    }
+}
+
+
+extension DockNestStore {
+    var activeOrder: [String] {
+        config.activeProfileID.flatMap { config.workspace.layouts[$0]?.order } ?? config.dockItemOrder
+    }
+
+    private var allLayoutKeys: [String] {
+        config.folders.map { "folder:" + $0.id } + dockPinnedApps.map { "app:" + $0.bundleIdentifier }
+    }
+
+    private func persistVisibleOrder(_ keys: [String]) {
+        let baseline = DockWorkspace.mergedOrder(activeOrder, defaults: allLayoutKeys, visible: [])
+        let order = DockWorkspace.mergedOrder(baseline, defaults: [], visible: keys)
+        guard order != baseline else { return }
+        captureLayout()
+        if let id = config.activeProfileID, config.workspace.layouts[id] != nil {
+            config.workspace.layouts[id]?.order = order
+        } else { config.dockItemOrder = order }
+    }
+
+    private func clearLayoutHistory() {
+        history.removeAll()
+        canUndoLayout = false
+        showUndo = false
+    }
+
+    private func captureLayout() {
+        if history.count >= 20 { history.removeFirst() }
+        history.append(DockLayoutUndo(config, selected: selectedFolderID))
+        canUndoLayout = true
+        showUndo = true
+        undoGeneration += 1
+        let token = undoGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.undoGeneration == token { self?.showUndo = false }
+        }
+    }
+
+    func undoLayout() {
+        guard !isDraggingDockItem, let snapshot = history.popLast() else { return }
+        snapshot.restore(&config)
+        selectedFolderID = snapshot.selected
+        canUndoLayout = !history.isEmpty
+        showUndo = false
+        saveConfig()
+        rebuildDerivedStateSync()
+        onDisplayOrVisibilityChanged?()
+        onMenuBarStateChanged?()
+    }
+
+    func saveScene(named name: String) {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard !trimmed.isEmpty else { return }
+        captureLayout()
+        let layout = SceneLayout(order: DockWorkspace.mergedOrder(activeOrder, defaults: allLayoutKeys, visible: []),
+                                 displayMode: config.dockDisplayMode, displayID: config.preferredDisplayID,
+                                 hiddenFolderIDs: activeProfile?.hiddenFolderIDs ?? [], screenProfiles: config.workspace.screenProfiles)
+        let profile = FocusProfile(name: trimmed, symbolName: "square.stack", hiddenFolderIDs: layout.hiddenFolderIDs,
+                                   mutedFolderIDs: activeProfile?.mutedFolderIDs ?? [])
+        config.focusProfiles.append(profile)
+        config.workspace.layouts[profile.id] = layout
+        setActiveProfile(profile.id)
+    }
+
+    func entries(for profile: FocusProfile) -> [DockMainEntry] {
+        let visible = config.folders.filter { !profile.hiddenFolderIDs.contains($0.id) }
+        let entries = buildOrderedMainEntries(folders: visible, pinnedApps: dockPinnedApps)
+        let ordering = config.workspace.layouts[profile.id]?.order ?? config.dockItemOrder
+        let indexed = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return DockWorkspace.mergedOrder(ordering, defaults: allLayoutKeys, visible: []).compactMap { indexed[$0] }
+    }
+
+    func assignScreen(_ id: UInt32, profile: String?) {
+        captureLayout()
+        config.workspace.screenProfiles[String(id)] = profile
+        if let active = config.activeProfileID {
+            let bindings = config.workspace.screenProfiles
+            config.workspace.layouts[active]?.screenProfiles = bindings
+        }
+        saveConfig()
+        onDisplayOrVisibilityChanged?()
+    }
+
+    func toggleUnreadParticipation(_ id: String) {
+        if config.workspace.excludedFromUnread.contains(id) {
+            config.workspace.excludedFromUnread.removeAll { $0 == id }
+        } else { config.workspace.excludedFromUnread.append(id) }
+        saveConfig()
+    }
+
+    func toggleWave() {
+        config.workspace.wave.toggle()
+        saveConfig()
+    }
+
+    func toggleSearchShortcut() {
+        config.workspace.searchHotKey.toggle()
+        saveConfig()
+        onHotKeysChanged?()
     }
 }

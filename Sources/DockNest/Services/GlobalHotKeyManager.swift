@@ -11,10 +11,12 @@ final class GlobalHotKeyManager {
     private static let toggleStudioID: UInt32 = 3
 
     private var eventHandlerRef: EventHandlerRef?
-    private var jumpUnreadRef: EventHotKeyRef?
-    private var toggleFolderRef: EventHotKeyRef?
-    private var toggleStudioRef: EventHotKeyRef?
-
+    private var bindings: [UInt32: (shortcut: GlobalHotKeyShortcut, ref: EventHotKeyRef)] = [:]
+    var onStatus: ((String) -> Void)?
+    var onUnreadList: (() -> Void)?
+    var onSearch: (() -> Void)?
+    private var pendingJump: DispatchWorkItem?
+    private var holding = false
     var onJumpToUnread: (() -> Void)?
     var onToggleFolder: (() -> Void)?
     var onToggleStudio: (() -> Void)?
@@ -24,42 +26,62 @@ final class GlobalHotKeyManager {
     }
 
     deinit {
-        if let ref = jumpUnreadRef {
-            UnregisterEventHotKey(ref)
-        }
-        if let ref = toggleFolderRef {
-            UnregisterEventHotKey(ref)
-        }
-        if let ref = toggleStudioRef {
-            UnregisterEventHotKey(ref)
-        }
-        if let handler = eventHandlerRef {
-            RemoveEventHandler(handler)
-        }
+        for binding in bindings.values { UnregisterEventHotKey(binding.ref) }
+        if let handler = eventHandlerRef { RemoveEventHandler(handler) }
     }
 
-    func apply(jumpUnread: GlobalHotKeyShortcut, toggleFolder: GlobalHotKeyShortcut, toggleStudio: GlobalHotKeyShortcut = .defaultToggleStudio) {
-        unregister(&jumpUnreadRef)
-        unregister(&toggleFolderRef)
-        unregister(&toggleStudioRef)
+    func stop() {
+        pendingJump?.cancel()
+        pendingJump = nil
+        holding = false
+        for binding in bindings.values { UnregisterEventHotKey(binding.ref) }
+        bindings.removeAll()
+    }
 
-        if jumpUnread.enabled {
-            jumpUnreadRef = register(shortcut: jumpUnread, id: Self.jumpUnreadID)
+    func apply(jumpUnread: GlobalHotKeyShortcut, toggleFolder: GlobalHotKeyShortcut,
+               toggleStudio: GlobalHotKeyShortcut = .defaultToggleStudio, search: Bool = true) {
+        pendingJump?.cancel()
+        pendingJump = nil
+        holding = false
+        update([1: jumpUnread, 2: toggleFolder, 3: toggleStudio,
+                4: GlobalHotKeyShortcut(enabled: search, keyCode: 49, modifiers: 0x0a00)])
+    }
+
+    private func update(_ desired: [UInt32: GlobalHotKeyShortcut]) {
+        var notes: [String] = []
+        for id in desired.keys.sorted() where desired[id]?.enabled == false {
+            if let old = bindings.removeValue(forKey: id) { UnregisterEventHotKey(old.ref) }
         }
-        if toggleFolder.enabled {
-            toggleFolderRef = register(shortcut: toggleFolder, id: Self.toggleFolderID)
+        for id in desired.keys.sorted() {
+            guard let key = desired[id], key.enabled else { continue }
+            let old = bindings[id]
+            if old?.shortcut == key { continue }
+            if eventHandlerRef != nil, let ref = register(shortcut: key, id: id) {
+                if let old { UnregisterEventHotKey(old.ref) }
+                bindings[id] = (key, ref)
+            } else {
+                var message = "\(key.displayString) 注册失败"
+                if let old { message += "，仍用 \(old.shortcut.displayString)" }
+                var alternative = key
+                alternative.modifiers ^= 0x1000
+                if eventHandlerRef != nil, let probe = register(shortcut: alternative, id: 99) {
+                    UnregisterEventHotKey(probe)
+                    message += "，可试 \(alternative.displayString)"
+                }
+                notes.append(message)
+            }
         }
-        if toggleStudio.enabled {
-            toggleStudioRef = register(shortcut: toggleStudio, id: Self.toggleStudioID)
-        }
+        let active = bindings.keys.sorted().compactMap { bindings[$0]?.shortcut.displayString }.joined(separator: "  ")
+        onStatus?((notes + [active.isEmpty ? "未注册快捷键" : "已注册 " + active]).joined(separator: " · "))
     }
 
     private func installHandlerIfNeeded() {
         guard eventHandlerRef == nil else { return }
-        var eventSpec = EventTypeSpec(
+        let eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
+        var specs = [eventSpec, EventTypeSpec(eventClass: UInt32(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         let callback: EventHandlerUPP = { _, event, userData in
             guard let event, let userData else { return noErr }
@@ -74,14 +96,16 @@ final class GlobalHotKeyManager {
                 &hotKeyID
             )
             guard status == noErr else { return status }
+            guard hotKeyID.signature == 0x444E5354 else { return OSStatus(eventNotHandledErr) }
             let manager = Unmanaged<GlobalHotKeyManager>.fromOpaque(userData).takeUnretainedValue()
             let firedID = hotKeyID.id
+            let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
             Task { @MainActor in
-                manager.handleHotKey(id: firedID)
+                manager.handleHotKey(id: firedID, released: released)
             }
             return noErr
         }
-        InstallEventHandler(GetApplicationEventTarget(), callback, 1, &eventSpec, selfPtr, &eventHandlerRef)
+        InstallEventHandler(GetApplicationEventTarget(), callback, 2, &specs, selfPtr, &eventHandlerRef)
     }
 
     private func register(shortcut: GlobalHotKeyShortcut, id: UInt32) -> EventHotKeyRef? {
@@ -98,17 +122,27 @@ final class GlobalHotKeyManager {
         return status == noErr ? hotKeyRef : nil
     }
 
-    private func unregister(_ ref: inout EventHotKeyRef?) {
-        if let existing = ref {
-            UnregisterEventHotKey(existing)
-            ref = nil
+    private func handleHotKey(id: UInt32, released: Bool) {
+        if released {
+            guard id == Self.jumpUnreadID, pendingJump != nil else { return }
+            pendingJump?.cancel()
+            pendingJump = nil
+            if !holding { onJumpToUnread?() }
+            holding = false
+            return
         }
-    }
-
-    private func handleHotKey(id: UInt32) {
         switch id {
         case Self.jumpUnreadID:
-            onJumpToUnread?()
+            guard pendingJump == nil else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.pendingJump != nil else { return }
+                self.holding = true
+                self.onUnreadList?()
+            }
+            pendingJump = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: work)
+        case 4:
+            onSearch?()
         case Self.toggleFolderID:
             onToggleFolder?()
         case Self.toggleStudioID:

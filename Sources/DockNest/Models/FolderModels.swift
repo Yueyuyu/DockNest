@@ -405,6 +405,7 @@ struct DockNestAppConfig: Codable, Equatable {
     var folders: [FolderGroupConfig]
     /// Custom unified order for folders ("folder:<id>") and pinned apps ("app:<bundleID>") on the main Dock bar.
     var dockItemOrder: [String]
+    var workspace = DockWorkspace()
 
     private enum CodingKeys: String, CodingKey {
         case hasCompletedOnboarding
@@ -436,6 +437,7 @@ struct DockNestAppConfig: Codable, Equatable {
         case pollIntervalSeconds
         case language
         case folders
+        case workspace
         case dockItemOrder
     }
 
@@ -586,6 +588,7 @@ struct DockNestAppConfig: Codable, Equatable {
             self.folders = []
         }
 
+        workspace = (try? c.decode(DockWorkspace.self, forKey: .workspace)) ?? DockWorkspace()
         if c.contains(.dockItemOrder), (try? c.decodeNil(forKey: .dockItemOrder)) != true {
             var arr = try c.nestedUnkeyedContainer(forKey: .dockItemOrder)
             var parsed: [String] = []
