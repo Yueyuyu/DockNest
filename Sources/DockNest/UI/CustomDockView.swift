@@ -165,7 +165,12 @@ struct CustomDockView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .overlay(alignment: .top) {
-            if store.showUndo && !state.isDraggingAny {
+            if let failure = store.launchFailure {
+                Label(failure, systemImage: "exclamationmark.circle")
+                    .font(.caption.bold()).lineLimit(1).padding(.horizontal, 11).padding(.vertical, 5)
+                    .background(.regularMaterial, in: Capsule())
+                    .allowsHitTesting(false)
+            } else if store.showUndo && !state.isDraggingAny {
                 Button { store.undoLayout() } label: {
                     Label(store.l10n.undoTitle, systemImage: "arrow.uturn.backward")
                         .font(.caption.bold()).padding(.horizontal, 11).padding(.vertical, 5)
@@ -299,7 +304,7 @@ private struct CustomDockIconsStrip: View {
                             slotID: slotID,
                             state: state,
                             onFilesDropped: { urls in
-                                store.openFiles(urls, withAppPath: item.appPath, appName: item.name)
+                                store.openFiles(urls, bundleID: item.bundleIdentifier, withAppPath: item.appPath, appName: item.name)
                             }
                         )
                     )
@@ -640,7 +645,7 @@ private struct CustomDockIconsStrip: View {
                     slotID: entry.id,
                     state: state,
                     onFilesDropped: { urls in
-                        store.openFiles(urls, withAppPath: item.appPath, appName: item.name)
+                        store.openFiles(urls, bundleID: item.bundleIdentifier, withAppPath: item.appPath, appName: item.name)
                     }
                 )
             )

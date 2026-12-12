@@ -392,7 +392,7 @@ struct FolderPopoverView: View {
                                     }
                                 },
                                 onFileDrop: { urls in
-                                    store.openFiles(urls, withAppPath: app.appPath, appName: app.name)
+                                    store.openFiles(urls, bundleID: app.bundleIdentifier, withAppPath: app.appPath, appName: app.name)
                                     onDismiss()
                                 }
                             )
@@ -696,7 +696,7 @@ struct FolderPopoverView: View {
                                         }
                                     },
                                     onFileDrop: { urls in
-                                        store.openFiles(urls, withAppPath: app.appPath, appName: app.name)
+                                        store.openFiles(urls, bundleID: app.bundleIdentifier, withAppPath: app.appPath, appName: app.name)
                                         onDismiss()
                                     }
                                 )

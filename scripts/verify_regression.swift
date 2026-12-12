@@ -933,6 +933,33 @@ private func runAllChecks() {
                           badgeReader: { .success(.empty) }, pinnedPathsReader: { [] }, runningAppsProvider: { [] }, nativeAutohideReader: { false })
         }
         let dock = load()
+        // Fake bundles exercise identity and relocation without starting a real application.
+        func fixture(_ name: String, _ bundleID: String) -> URL {
+            let url = tempRoot.appendingPathComponent(name + ".app", isDirectory: true)
+            let contents = url.appendingPathComponent("Contents")
+            try! FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": bundleID, "CFBundlePackageType": "APPL", "CFBundleName": name]
+            try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            return url
+        }
+        let movedApp = fixture("Moved", apps[0].id)
+        let otherApp = fixture("Other", "test.other")
+        assertEqual(AppCatalog.launchURL(bundleID: apps[0].id, path: otherApp.path) { [otherApp, movedApp] }, movedApp, "relocate by identity")
+        assertTrue(AppCatalog.launchURL(bundleID: apps[0].id, path: otherApp.path) { [otherApp] } == nil, "reject unrelated replacement")
+        assertEqual(AppCatalog.launchURL(bundleID: apps[0].id, path: movedApp.path) { fatalError("unnecessary lookup") }, movedApp, "prefer original")
+        let missing = "test.missing." + UUID().uuidString
+        let recents = WorkspaceState()
+        dock.activateApp(bundleIdentifier: missing, appPath: otherApp.path) { recents.remember(missing) }
+        assertTrue(dock.launchFailure != nil && recents.recent.isEmpty, "missing target gives feedback, no recent")
+        dock.repairAppPath(bundleID: apps[0].id, oldPath: apps[0].appPath, target: otherApp)
+        assertEqual(dock.config.folders, config.folders, "wrong identifier cannot change folders")
+        dock.repairAppPath(bundleID: apps[0].id, oldPath: apps[0].appPath, target: movedApp)
+        let saved = load().config.folders
+        assertTrue(saved[0].apps[0].appPath == movedApp.path && saved[1].apps[0].appPath == movedApp.path &&
+                   saved[0].apps[1] == apps[1], "repair all matching references only")
+        dock.repairAppPath(bundleID: apps[0].id, oldPath: apps[0].appPath, target: fixture("Another", apps[0].id))
+        assertEqual(dock.config.folders, saved, "delayed result cannot undo new path")
         func unread(_ count: Int) {
             let labels = Dictionary(uniqueKeysWithValues: apps.prefix(count).map { ($0.id, "1") })
             dock.applyPollResult(trusted: true, badgeResult: .success(DockBadgeSnapshot(byBundleID: labels, byTitle: [:])), nativePinnedPaths: [], runningApps: [])

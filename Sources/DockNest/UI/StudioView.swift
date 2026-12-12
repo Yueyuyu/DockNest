@@ -123,7 +123,11 @@ struct StudioView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .top) {
-                            if let msg = store.lastActionMessage {
+                            if let failure = store.launchFailure {
+                                Label(failure, systemImage: "exclamationmark.circle")
+                                    .font(.callout.weight(.medium)).padding(10)
+                                    .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
+                            } else if let msg = store.lastActionMessage {
                                 toastGlassBanner(message: msg, t: t)
                                     .padding(.horizontal, 24)
                                     .padding(.top, 4)
@@ -2008,6 +2012,9 @@ struct StudioView: View {
                         )
                         .onHover { isIn in
                             state.hoveredAppID = isIn ? app.bundleIdentifier : nil
+                        }
+                        .contextMenu {
+                            Button(t.locateApp) { store.locateApp(app) }
                         }
                         .onDrag {
                             state.draggingBundleID = app.bundleIdentifier

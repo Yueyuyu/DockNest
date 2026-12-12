@@ -3,6 +3,20 @@ import CoreServices
 import Foundation
 
 enum AppCatalog {
+    /// Read the on-disk identifier, even if a different bundle was previously cached at this path.
+    static func matches(_ url: URL, bundleID: String) -> Bool {
+        guard !bundleID.isEmpty, url.isFileURL, url.pathExtension.lowercased() == "app",
+              !url.pathComponents.contains(".Trash"), !url.pathComponents.contains(".Trashes"),
+              let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any] else { return false }
+        return info["CFBundleIdentifier"] as? String == bundleID
+    }
+
+    static func launchURL(bundleID: String, path: String, alternatives: () -> [URL]) -> URL? {
+        let saved = URL(fileURLWithPath: path)
+        if matches(saved, bundleID: bundleID) { return saved }
+        return alternatives().first { matches($0, bundleID: bundleID) }
+    }
+
     static let knownMessengerBundleIDs: Set<String> = [
         "com.tencent.xinWeChat",
         "com.tencent.qq",

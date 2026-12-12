@@ -55,6 +55,16 @@ struct L10n {
         }
     }
 
+    var locateApp: String { pick("重新选择应用…", "Locate app…", "アプリを再選択…", "앱 다시 선택…") }
+    func launchFailed(_ name: String, missing: Bool) -> String {
+        if missing {
+            return pick("找不到「\(name)」，请重新选择应用", "Can’t find \(name). Select the app again.",
+                        "\(name) が見つかりません。アプリを再選択してください", "\(name) 앱을 찾을 수 없습니다. 다시 선택하세요")
+        }
+        return pick("打开「\(name)」失败，请重试", "Couldn’t open \(name). Try again.",
+                    "\(name) で開けません。もう一度お試しください", "\(name) 앱으로 열 수 없습니다. 다시 시도하세요")
+    }
+
     // Brand & General
     var appDisplayName: String { pick("DockNest 坞巢", "DockNest", "DockNest", "DockNest") }
     var welcomeTitle: String { pick("欢迎使用 DockNest 坞巢", "Welcome to DockNest", "DockNest へようこそ", "DockNest에 오신 것을 환영합니다") }

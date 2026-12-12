@@ -443,7 +443,7 @@ final class CustomDockController: NSObject {
 
         // The route to Undo keeps the Dock open without intercepting clicks in the gap.
         let local = NSPoint(x: mouseLocation.x - panel.frame.minX, y: panel.frame.maxY - mouseLocation.y)
-        let nearUndo = store.showUndo && !viewState.undoRect.isEmpty &&
+        let nearUndo = store.launchFailure == nil && store.showUndo && !viewState.undoRect.isEmpty &&
             viewState.undoRect.insetBy(dx: -8, dy: -8).union(CGRect(x: viewState.undoRect.midX, y: capsuleLocalRect.minY, width: 1, height: 1)).contains(local)
         let insideDock = !isAutoHidden && (nearUndo || visibleCapsuleScreenRect.insetBy(dx: -8, dy: -8).contains(mouseLocation))
         let isFullscreen = (mode == .autoHideOnFullscreen)
@@ -618,7 +618,7 @@ final class CustomDockController: NSObject {
             isDragging: viewState.isDraggingAny
         )
         let local = NSPoint(x: mouseLocation.x - panel.frame.minX, y: panel.frame.maxY - mouseLocation.y)
-        let overUndo = store.showUndo && Self.shouldCaptureMouse(point: local, capsuleScreenRect: viewState.undoRect, isDragging: false)
+        let overUndo = store.launchFailure == nil && store.showUndo && Self.shouldCaptureMouse(point: local, capsuleScreenRect: viewState.undoRect, isDragging: false)
         let shouldIgnore = !capture && !overUndo
         if panel.ignoresMouseEvents != shouldIgnore {
             panel.ignoresMouseEvents = shouldIgnore

@@ -50,6 +50,8 @@ final class DockNestStore: ObservableObject {
     @Published var launchAtLoginStatus: LaunchAtLoginStatus = LaunchAtLoginManager.status
     @Published var updateOutcome: UpdateCheckOutcome = .idle
     @Published var lastActionMessage: String?
+    @Published private(set) var launchFailure: String?
+    private var launchFailureTimer: DispatchWorkItem?
     @Published var corruptedConfigURL: URL?
     @Published var bouncingFolderID: String?
     @Published var isTransitioningTakeover: Bool = false
@@ -804,24 +806,84 @@ final class DockNestStore: ObservableObject {
 
     // MARK: - App & System Actions
 
-    func activateApp(bundleIdentifier: String, appPath: String) {
-        if isDemoMode {
-            demoCounts[bundleIdentifier] = 0
-            rebuildDerivedStateSync()
-        }
-
-        let url = URL(fileURLWithPath: appPath)
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first {
-            running.unhide()
-            running.activate(options: [.activateIgnoringOtherApps])
-        }
-        let openConfig = NSWorkspace.OpenConfiguration()
-        openConfig.activates = true
-        NSWorkspace.shared.openApplication(at: url, configuration: openConfig, completionHandler: nil)
+    func activateApp(bundleIdentifier: String, appPath: String, onSuccess: (() -> Void)? = nil) {
+        openApp(bundleID: bundleIdentifier, path: appPath, activates: true, onSuccess: onSuccess)
     }
 
     func activateApp(_ app: TrackedApp) {
         activateApp(bundleIdentifier: app.bundleIdentifier, appPath: app.appPath)
+    }
+
+    private func openApp(bundleID: String, path: String, activates: Bool, files: [URL] = [],
+                         onSuccess: (() -> Void)? = nil) {
+        let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        guard let target = AppCatalog.launchURL(bundleID: bundleID, path: path, alternatives: {
+            let running = runningAppsProvider().first { $0.bundleIdentifier == bundleID }?.bundleURL
+            return [running, NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)].compactMap { $0 }
+        }) else {
+            reportLaunchFailure(l10n.launchFailed(name, missing: true))
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = activates
+        let finished: @Sendable (NSRunningApplication?, Error?) -> Void = { [weak self] app, error in
+            let succeeded = error == nil && app?.bundleIdentifier == bundleID
+            Task { @MainActor in
+                guard let self else { return }
+                guard succeeded else {
+                    self.reportLaunchFailure(self.l10n.launchFailed(name, missing: false))
+                    return
+                }
+                self.repairAppPath(bundleID: bundleID, oldPath: path, target: target)
+                if self.isDemoMode && activates && files.isEmpty {
+                    self.demoCounts[bundleID] = 0
+                    self.rebuildDerivedStateSync()
+                }
+                onSuccess?()
+            }
+        }
+        if files.isEmpty {
+            NSWorkspace.shared.openApplication(at: target, configuration: config, completionHandler: finished)
+        } else {
+            NSWorkspace.shared.open(files, withApplicationAt: target, configuration: config, completionHandler: finished)
+        }
+    }
+
+    private func reportLaunchFailure(_ message: String) {
+        launchFailureTimer?.cancel()
+        launchFailure = message
+        let clear = DispatchWorkItem { [weak self] in self?.launchFailure = nil }
+        launchFailureTimer = clear
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: clear)
+    }
+
+    func locateApp(_ app: TrackedApp) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.message = "\(l10n.locateApp) \(app.name)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard AppCatalog.matches(url, bundleID: app.id) else {
+            reportLaunchFailure(l10n.launchFailed(app.name, missing: true))
+            return
+        }
+        repairAppPath(bundleID: app.id, oldPath: app.appPath, target: url)
+        launchFailure = nil
+    }
+
+    // A delayed launch must not undo a subsequent edit, or change another copy of the same app.
+    func repairAppPath(bundleID: String, oldPath: String, target: URL) {
+        guard target.path != oldPath, AppCatalog.matches(target, bundleID: bundleID) else { return }
+        var folders = config.folders
+        for i in folders.indices {
+            for j in folders[i].apps.indices where folders[i].apps[j].id == bundleID && folders[i].apps[j].appPath == oldPath {
+                folders[i].apps[j].appPath = target.path
+            }
+        }
+        guard folders != config.folders else { return }
+        config.folders = folders
+        saveConfig()
+        rebuildDerivedStateSync()
     }
 
     func quitApp(bundleIdentifier: String) {
@@ -864,16 +926,11 @@ final class DockNestStore: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    func openFiles(_ urls: [URL], withAppPath appPath: String, appName: String) {
+    func openFiles(_ urls: [URL], bundleID: String, withAppPath appPath: String, appName: String) {
         guard !urls.isEmpty else { return }
-        let appURL = URL(fileURLWithPath: appPath)
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.activates = true
-        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: cfg) { [weak self] _, _ in
-            Task { @MainActor in
-                guard let self = self else { return }
-                self.lastActionMessage = self.l10n.toastOpenedWithApp(urls.count, appName)
-            }
+        openApp(bundleID: bundleID, path: appPath, activates: true, files: urls) { [weak self] in
+            guard let self else { return }
+            self.lastActionMessage = self.l10n.toastOpenedWithApp(urls.count, appName)
         }
     }
 
@@ -914,11 +971,7 @@ final class DockNestStore: ObservableObject {
     func launchAllApps(inFolderID folderID: String) {
         guard let folder = config.folders.first(where: { $0.id == folderID }) else { return }
         for entry in folder.apps {
-            let url = URL(fileURLWithPath: entry.appPath)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.activates = false
-            NSWorkspace.shared.openApplication(at: url, configuration: cfg, completionHandler: nil)
+            openApp(bundleID: entry.bundleIdentifier, path: entry.appPath, activates: false)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             self?.refreshNow()
@@ -989,8 +1042,10 @@ final class DockNestStore: ObservableObject {
             lastActionMessage = l10n.hotkeyNoUnreadToast
             return nil
         }
-        activateApp(target)
-        lastActionMessage = l10n.hotkeyJumpedToast(target.name)
+        activateApp(bundleIdentifier: target.id, appPath: target.appPath) { [weak self] in
+            guard let self else { return }
+            self.lastActionMessage = self.l10n.hotkeyJumpedToast(target.name)
+        }
         return target
     }
 

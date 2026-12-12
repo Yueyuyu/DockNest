@@ -131,9 +131,10 @@ final class WorkspaceController: NSObject, NSWindowDelegate {
     }
 
     private func activate(_ item: WorkspaceState.Result) {
-        panel?.orderOut(nil)
-        state.remember(item.id)
-        store.activateApp(bundleIdentifier: item.id, appPath: item.path)
+        store.activateApp(bundleIdentifier: item.id, appPath: item.path) { [weak self] in
+            self?.state.remember(item.id)
+            self?.panel?.orderOut(nil)
+        }
     }
 }
 
@@ -156,8 +157,8 @@ struct WorkspaceView: View {
             }
             Divider()
             HStack {
-                Text(state.tab == .shelf ? t.pick("仅保留引用，退出时清空", "References only, cleared on quit", "終了時に参照を消去", "종료하면 참조 삭제") : (state.tab == .scenes ? "Esc" : "↑ ↓   ↩    Esc"))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(store.launchFailure ?? (state.tab == .shelf ? t.pick("仅保留引用，退出时清空", "References only, cleared on quit", "終了時に参照を消去", "종료하면 참조 삭제") : (state.tab == .scenes ? "Esc" : "↑ ↓   ↩    Esc")))
+                    .font(.caption).foregroundColor(store.launchFailure == nil ? .secondary : .primary).lineLimit(2)
                 Spacer()
                 Button(t.undoTitle) { store.undoLayout() }.disabled(!store.canUndoLayout)
             }
