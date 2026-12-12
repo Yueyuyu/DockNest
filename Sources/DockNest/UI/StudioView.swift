@@ -7,9 +7,18 @@ enum StudioActiveSection: Equatable {
     case settings
 }
 
+enum StudioSettingsTab: String, CaseIterable, Identifiable {
+    case appearance
+    case behavior
+    case system
+
+    var id: String { rawValue }
+}
+
 @MainActor
 final class StudioUIState: ObservableObject {
     @Published var isShowingSettings: Bool = false
+    @Published var settingsTab: StudioSettingsTab = .appearance
     @Published var isAddingApp: Bool = false
     @Published var searchText: String = ""
     @Published var selectedCategory: AppCategoryFilter = .all
@@ -49,16 +58,23 @@ struct StudioView: View {
     var onQuitDockNest: () -> Void
     var onFactoryResetDone: () -> Void
 
+    private var studioPalette: AdaptiveStudioPalette {
+        let sysDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return store.studioAdaptivePalette(systemIsDark: sysDark)
+    }
+
     var body: some View {
         let t = store.l10n
-        let isDark = colorScheme == .dark
+        let studioPal = studioPalette
+        let isDark = studioPal.isDark
 
         ZStack {
-            // Stable Liquid Glass base: crisp frosted translucency over BOTH dark wallpapers and light windows
+            // Stable 4-way Adaptive Liquid Glass base: followSystem / light / dark / followDock
             VisualEffectBackdrop(material: isDark ? .hudWindow : .popover, blendingMode: .behindWindow)
                 .ignoresSafeArea()
 
-            Color(isDark ? NSColor(calibratedRed: 0.09, green: 0.11, blue: 0.15, alpha: 0.72) : NSColor(calibratedRed: 0.96, green: 0.97, blue: 0.99, alpha: 0.76))
+            studioPal.backdropRGB.swiftUIColor
+                .opacity(studioPal.backdropAlpha)
                 .ignoresSafeArea()
 
             LinearGradient(
@@ -140,6 +156,7 @@ struct StudioView: View {
                     .transition(.opacity)
             }
         }
+        .preferredColorScheme(studioPal.mode == .followSystem ? nil : (studioPal.isDark ? .dark : .light))
     }
 
     // MARK: - Top Floating Glass Pill Bar
@@ -309,54 +326,186 @@ struct StudioView: View {
         .padding(.horizontal, 20)
     }
 
-    // MARK: - Settings & Appearance & Reset Workspace
+    // MARK: - Settings & Appearance & Reset Workspace (3 Single-Screen Sub-Tabs)
 
     private func settingsWorkspace(t: L10n) -> some View {
-        VStack(spacing: 12) {
-            // Card 1: Dock & Popover Appearance (Clean 3x2 Tint Grid + 5-100% Opacity + 32-68px Size)
-            VStack(alignment: .leading, spacing: 14) {
-                Text(t.dockAppearanceTitle)
-                    .font(.system(size: 13.5, weight: .bold))
+        VStack(alignment: .leading, spacing: 10) {
+            // Compact 3-Sub-Tab Switcher so every settings group fits comfortably in one screen
+            HStack(spacing: 4) {
+                ForEach(StudioSettingsTab.allCases) { tab in
+                    let selected = state.settingsTab == tab
+                    let tabTitle: String = {
+                        switch tab {
+                        case .appearance: return t.settingsTabAppearance
+                        case .behavior: return t.settingsTabBehavior
+                        case .system: return t.settingsTabSystem
+                        }
+                    }()
+                    let tabIcon: String = {
+                        switch tab {
+                        case .appearance: return "paintpalette.fill"
+                        case .behavior: return "macwindow.on.rectangle"
+                        case .system: return "gearshape.2.fill"
+                        }
+                    }()
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            state.settingsTab = tab
+                            state.isConfirmingFactoryReset = false
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tabIcon)
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(tabTitle)
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                            if tab == .system && !store.isAccessibilityGranted {
+                                Circle()
+                                    .fill(Color.orange)
+                                    .frame(width: 6, height: 6)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(selected ? Color.white.opacity(0.92) : Color.clear)
+                                .shadow(color: selected ? Color.black.opacity(0.08) : Color.clear, radius: 3, y: 1)
+                        )
+                        .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                    }
+                    .buttonStyle(.liquidPlain)
+                }
+            }
+            .padding(3.5)
+            .background(
+                Capsule()
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 1))
+            )
 
-                // Symmetric 3x2 Surface Tint Grid (zero orphan items)
+            switch state.settingsTab {
+            case .appearance:
+                appearanceSettingsTab(t: t)
+            case .behavior:
+                behaviorSettingsTab(t: t)
+            case .system:
+                systemSettingsTab(t: t)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Sub-Tab 1: Appearance & Adaptive Colors
+
+    private func appearanceSettingsTab(t: L10n) -> some View {
+        let dockPalette = store.dockAdaptivePalette
+        let sysDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let popoverPalette = store.popoverAdaptivePalette(systemIsDark: sysDark)
+
+        let dockColorBinding = Binding<Color>(
+            get: { dockPalette.baseSurface.swiftUIColor },
+            set: { newColor in
+                if let hex = DockRGBColor.hexFromSwiftUIColor(newColor) {
+                    store.setDockCustomHex(hex)
+                }
+            }
+        )
+        let popoverColorBinding = Binding<Color>(
+            get: { popoverPalette.baseSurface.swiftUIColor },
+            set: { newColor in
+                if let hex = DockRGBColor.hexFromSwiftUIColor(newColor) {
+                    store.setPopoverCustomHex(hex)
+                }
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            // Card A: 4-Way Studio Theme Switcher
+            HStack(spacing: 10) {
+                Text(t.studioThemeLabel)
+                    .font(.system(size: 13, weight: .bold))
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 3) {
+                    ForEach(StudioThemeMode.allCases) { mode in
+                        let selected = store.config.studioThemeMode == mode
+                        Button {
+                            store.setStudioThemeMode(mode)
+                        } label: {
+                            Text(t.studioThemeName(mode))
+                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(selected ? Color.white.opacity(0.92) : Color.clear))
+                                .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                        }
+                        .buttonStyle(.liquidPlain)
+                    }
+                }
+                .padding(3)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(glassCardBackground)
+
+            // Card B: Dock Surface Presets + Custom Color + WCAG Guard + Opacity/Size/Spacing
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(t.dockAppearanceTitle)
+                        .font(.system(size: 13, weight: .bold))
+
+                    Spacer(minLength: 6)
+
+                    adaptiveStatusPills(palette: dockPalette, t: t)
+                }
+
                 LazyVGrid(
                     columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10)
+                        GridItem(.flexible(), spacing: 8),
+                        GridItem(.flexible(), spacing: 8),
+                        GridItem(.flexible(), spacing: 8)
                     ],
-                    spacing: 8
+                    spacing: 7
                 ) {
                     ForEach(DockSurfaceTint.allCases) { tint in
-                        let selected = store.config.dockSurfaceTint == tint
+                        let selected = store.config.dockCustomHex == nil && store.config.dockSurfaceTint == tint
                         Button {
                             store.setDockSurfaceTint(tint)
                         } label: {
-                            HStack(spacing: 9) {
+                            HStack(spacing: 8) {
                                 Circle()
                                     .fill(Color(tint.baseColor))
-                                    .frame(width: 18, height: 18)
+                                    .frame(width: 16, height: 16)
                                     .overlay(
-                                        Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5)
+                                        Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2)
                                     )
                                 Text(t.dockTintName(tint))
-                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                                 if selected {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: 9.5, weight: .bold))
                                         .foregroundColor(.accentColor)
                                 }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8.5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(selected ? Color.white.opacity(0.86) : Color.primary.opacity(0.04))
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(selected ? Color.white.opacity(0.88) : Color.primary.opacity(0.04))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.30), lineWidth: selected ? 1.5 : 1)
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.28), lineWidth: selected ? 1.5 : 1)
                                     )
                             )
                             .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
@@ -365,40 +514,52 @@ struct StudioView: View {
                     }
                 }
 
-                Divider().opacity(0.28)
+                Divider().opacity(0.24)
 
-                // Opacity (5-100%) + Icon Size (32-68px) aligned on one spacious row
-                HStack(spacing: 14) {
-                    HStack(spacing: 8) {
-                        LiquidSizeStepper(
-                            label: t.opacityLabel,
-                            value: round(store.config.dockBackgroundOpacity * 100),
-                            minVal: 5,
-                            maxVal: 100,
-                            step: 5,
-                            unit: "%",
-                            onChange: { store.setDockBackgroundOpacity($0 / 100.0) }
-                        )
+                // Custom Color + Opacity + Size on one compact row
+                HStack(spacing: 10) {
+                    HStack(spacing: 7) {
+                        ColorPicker("", selection: dockColorBinding, supportsOpacity: false)
+                            .labelsHidden()
+                            .frame(width: 44, height: 22)
 
-                        HStack(spacing: 4) {
-                            ForEach([15, 45, 75, 100], id: \.self) { pct in
-                                let active = abs(Int(round(store.config.dockBackgroundOpacity * 100)) - pct) <= 2
-                                Button("\(pct)%") {
-                                    store.setDockBackgroundOpacity(Double(pct) / 100.0)
-                                }
-                                .buttonStyle(.liquidPlain)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
-                                )
-                                .foregroundColor(active ? .accentColor : .secondary)
+                        Text(t.customColorLabel)
+                            .font(.system(size: 11.5, weight: store.config.dockCustomHex != nil ? .semibold : .medium))
+                            .foregroundColor(store.config.dockCustomHex != nil ? .primary : .secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+
+                        Text(dockPalette.baseSurface.hexString)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+
+                        if store.config.dockCustomHex != nil {
+                            Button(t.customColorClearBtn) {
+                                store.clearDockCustomHex()
                             }
+                            .buttonStyle(.liquidPlain)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.white.opacity(0.88)))
                         }
                     }
 
-                    Spacer()
+                    Spacer(minLength: 6)
+
+                    LiquidSizeStepper(
+                        label: t.opacityLabel,
+                        value: round(store.config.dockBackgroundOpacity * 100),
+                        minVal: 5,
+                        maxVal: 100,
+                        step: 5,
+                        unit: "%",
+                        onChange: { store.setDockBackgroundOpacity($0 / 100.0) }
+                    )
 
                     LiquidSizeStepper(
                         label: t.iconSizeLabel,
@@ -411,12 +572,10 @@ struct StudioView: View {
                     )
                 }
 
-                Divider().opacity(0.22)
-
-                // Dedicated Draggable Icon Spacing Row (default 0px matching native macOS Dock's tight .icns margin spacing)
-                HStack(spacing: 12) {
+                // Icon Spacing Row
+                HStack(spacing: 10) {
                     Text(t.iconSpacingLabel)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -430,9 +589,9 @@ struct StudioView: View {
                     )
 
                     Text("\(Int(round(store.config.dockIconSpacing)))px")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .frame(width: 34, alignment: .trailing)
+                        .frame(width: 32, alignment: .trailing)
 
                     Button(t.nativeDefaultLabel) {
                         store.setDockIconSpacing(0)
@@ -441,39 +600,45 @@ struct StudioView: View {
                     .font(.system(size: 10.5, weight: abs(store.config.dockIconSpacing) < 0.5 ? .semibold : .medium))
                     .lineLimit(1)
                     .fixedSize()
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
                     .background(
                         Capsule().fill(
                             abs(store.config.dockIconSpacing) < 0.5
-                                ? Color.accentColor.opacity(0.18)
-                                : Color.primary.opacity(0.05)
+                                ? Color.white.opacity(0.88)
+                                : Color.primary.opacity(0.06)
                         )
                     )
-                    .foregroundColor(abs(store.config.dockIconSpacing) < 0.5 ? .accentColor : .secondary)
+                    .foregroundColor(abs(store.config.dockIconSpacing) < 0.5 ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(glassCardBackground)
 
-            // Card 2: Independent Folder Popover Appearance (6-tint 3x2 grid + 15%-100% opacity + live preview button)
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
+            // Card C: Folder Popover Appearance + Custom Color + WCAG Guard + Live Preview
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
                     Text(t.popoverAppearanceTitle)
-                        .font(.system(size: 13.5, weight: .bold))
-                    Spacer()
+                        .font(.system(size: 13, weight: .bold))
+
+                    Spacer(minLength: 6)
+
+                    adaptiveStatusPills(palette: popoverPalette, t: t)
+
                     Button {
                         onPreviewFolder()
                     } label: {
                         Text(t.previewPopover)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 4.5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
                             .background(
                                 Capsule()
-                                    .fill(Color.white.opacity(0.84))
+                                    .fill(Color.white.opacity(0.86))
                                     .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
                             )
                             .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
@@ -483,56 +648,54 @@ struct StudioView: View {
 
                 LazyVGrid(
                     columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10)
+                        GridItem(.flexible(), spacing: 8),
+                        GridItem(.flexible(), spacing: 8),
+                        GridItem(.flexible(), spacing: 8)
                     ],
-                    spacing: 8
+                    spacing: 7
                 ) {
                     ForEach(PopoverSurfaceTint.allCases) { tint in
-                        let selected = store.config.popoverSurfaceTint == tint
+                        let selected = store.config.popoverCustomHex == nil && store.config.popoverSurfaceTint == tint
                         Button {
                             store.setPopoverSurfaceTint(tint)
                         } label: {
-                            HStack(spacing: 9) {
+                            HStack(spacing: 8) {
                                 if tint == .followSystem {
-                                    ZStack {
-                                        Circle()
-                                            .fill(
-                                                LinearGradient(
-                                                    colors: [Color.white, Color(red: 0.10, green: 0.13, blue: 0.20)],
-                                                    startPoint: .topLeading,
-                                                    endPoint: .bottomTrailing
-                                                )
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [Color.white, Color(red: 0.10, green: 0.13, blue: 0.20)],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
                                             )
-                                    }
-                                    .frame(width: 18, height: 18)
-                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5))
+                                        )
+                                        .frame(width: 16, height: 16)
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2))
                                 } else {
                                     Circle()
                                         .fill(Color(tint.resolvedBaseColor(systemIsDark: false)))
-                                        .frame(width: 18, height: 18)
-                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5))
+                                        .frame(width: 16, height: 16)
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2))
                                 }
 
                                 Text(t.popoverTintName(tint))
-                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                                 if selected {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: 9.5, weight: .bold))
                                         .foregroundColor(.accentColor)
                                 }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8.5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(selected ? Color.white.opacity(0.86) : Color.primary.opacity(0.04))
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(selected ? Color.white.opacity(0.88) : Color.primary.opacity(0.04))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.30), lineWidth: selected ? 1.5 : 1)
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.28), lineWidth: selected ? 1.5 : 1)
                                     )
                             )
                             .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
@@ -541,9 +704,42 @@ struct StudioView: View {
                     }
                 }
 
-                Divider().opacity(0.28)
+                Divider().opacity(0.24)
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        ColorPicker("", selection: popoverColorBinding, supportsOpacity: false)
+                            .labelsHidden()
+                            .frame(width: 44, height: 22)
+
+                        Text(t.customColorLabel)
+                            .font(.system(size: 11.5, weight: store.config.popoverCustomHex != nil ? .semibold : .medium))
+                            .foregroundColor(store.config.popoverCustomHex != nil ? .primary : .secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+
+                        Text(popoverPalette.baseSurface.hexString)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+
+                        if store.config.popoverCustomHex != nil {
+                            Button(t.customColorClearBtn) {
+                                store.clearPopoverCustomHex()
+                            }
+                            .buttonStyle(.liquidPlain)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.white.opacity(0.88)))
+                        }
+                    }
+
+                    Spacer(minLength: 6)
+
                     LiquidSizeStepper(
                         label: t.opacityLabel,
                         value: round(store.config.popoverBackgroundOpacity * 100),
@@ -561,63 +757,72 @@ struct StudioView: View {
                                 store.setPopoverBackgroundOpacity(Double(pct) / 100.0)
                             }
                             .buttonStyle(.liquidPlain)
-                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .font(.system(size: 10, weight: active ? .semibold : .medium))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
                             .background(
-                                Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                                Capsule().fill(active ? Color.white.opacity(0.88) : Color.primary.opacity(0.06))
                             )
-                            .foregroundColor(active ? .accentColor : .secondary)
+                            .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
                         }
                     }
-
-                    Spacer()
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(glassCardBackground)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            // Card 3: Dock Takeover, Accessibility Permission & Startup
-            VStack(alignment: .leading, spacing: 12) {
+    @ViewBuilder
+    private func adaptiveStatusPills(palette: AdaptiveSurfacePalette, t: L10n) -> some View {
+        HStack(spacing: 5) {
+            Text(palette.isLight ? t.adaptiveLightInkTag : t.adaptiveDarkInkTag)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+            if palette.badgeCollisionShifted {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(palette.badgeFill.swiftUIColor)
+                        .frame(width: 7, height: 7)
+                    Text(t.badgeCollisionGuardTag)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundColor(.orange)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.orange.opacity(0.14)))
+            }
+        }
+    }
+
+    // MARK: - Sub-Tab 2: Dock Behavior, Display & Hotkeys
+
+    private func behaviorSettingsTab(t: L10n) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Card A: Takeover + Display + Visibility + Hover/Preview
+            behaviorAndDisplaySettingsCard(t: t)
+
+            // Card B: 3 Global Hotkeys (⌥M / ⌥F / ⌥S) & Focus Profiles
+            hotkeysAndProfilesSettingsCard(t: t)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Sub-Tab 3: Startup, Entry Closure, Backup & Reset
+
+    private func systemSettingsTab(t: L10n) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Card A: Accessibility, Login Startup, Menu Bar Quick Entry & Bounce
+            VStack(alignment: .leading, spacing: 11) {
                 Text(t.dockBehaviorTitle)
                     .font(.system(size: 13.5, weight: .bold))
-
-                HStack(spacing: 12) {
-                    Image(systemName: store.config.takeoverNativeDock ? "dock.rectangle" : "shield.lefthalf.filled")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(store.config.takeoverNativeDock ? .accentColor : .green)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill((store.config.takeoverNativeDock ? Color.accentColor : Color.green).opacity(0.14)))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.config.takeoverNativeDock ? t.dockTakeoverModeTitle : t.dockPreviewModeTitle)
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text(store.config.takeoverNativeDock ? t.takeoverActiveHint : t.previewSafetyHint)
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 10)
-
-                    Button {
-                        store.setTakeoverNativeDock(!store.config.takeoverNativeDock)
-                    } label: {
-                        Text(store.isTransitioningTakeover ? t.switchingDockBtn : (store.config.takeoverNativeDock ? t.restoreNativeDockBtn : t.enableTakeoverBtn))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundColor(store.config.takeoverNativeDock ? .primary : .white)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6.5)
-                            .background(Capsule().fill(store.config.takeoverNativeDock ? Color.white.opacity(0.85) : Color.accentColor))
-                    }
-                    .buttonStyle(.liquidPlain)
-                    .disabled(store.isTransitioningTakeover)
-                    .opacity(store.isTransitioningTakeover ? 0.65 : 1.0)
-                }
-
-                Divider().opacity(0.28)
 
                 HStack(spacing: 12) {
                     Image(systemName: store.isAccessibilityGranted ? "checkmark.shield.fill" : "hand.raised.fill")
@@ -658,58 +863,71 @@ struct StudioView: View {
 
                 Divider().opacity(0.28)
 
-                HStack(spacing: 10) {
-                    LiquidTogglePill(
-                        title: t.launchAtLoginLabel,
-                        isOn: store.launchAtLogin,
-                        onToggle: { store.setLaunchAtLogin($0) }
-                    )
-
-                    if store.launchAtLoginStatus == .requiresApproval {
-                        Button(t.openLoginItemsBtn) {
-                            LaunchAtLoginManager.openLoginItemsSettings()
-                        }
-                        .buttonStyle(.liquidPlain)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.orange)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.orange.opacity(0.14)))
-                    }
-
-                    LiquidTogglePill(
-                        title: t.silentLaunchLabel,
-                        isOn: store.config.silentLaunchOnStartup,
-                        onToggle: { store.setSilentLaunchOnStartup($0) }
-                    )
-
-                    if let folder = store.activeFolder {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
                         LiquidTogglePill(
-                            title: t.bounceToggle,
-                            isOn: folder.bounceOnNewBadge,
-                            onToggle: { newVal in
-                                var updated = folder
-                                updated.bounceOnNewBadge = newVal
-                                store.updateFolder(updated)
-                            }
+                            title: t.launchAtLoginLabel,
+                            isOn: store.launchAtLogin,
+                            onToggle: { store.setLaunchAtLogin($0) }
                         )
+
+                        if store.launchAtLoginStatus == .requiresApproval {
+                            Button(t.openLoginItemsBtn) {
+                                LaunchAtLoginManager.openLoginItemsSettings()
+                            }
+                            .buttonStyle(.liquidPlain)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.orange)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.orange.opacity(0.14)))
+                        }
+
+                        LiquidTogglePill(
+                            title: t.silentLaunchLabel,
+                            isOn: store.config.silentLaunchOnStartup,
+                            onToggle: { store.setSilentLaunchOnStartup($0) }
+                        )
+
+                        LiquidTogglePill(
+                            title: t.showMenuBarIconLabel,
+                            isOn: store.config.showMenuBarIcon,
+                            onToggle: { store.setShowMenuBarIcon($0) }
+                        )
+
+                        Spacer(minLength: 0)
                     }
-                    Spacer()
+
+                    HStack(spacing: 10) {
+                        if let folder = store.activeFolder {
+                            LiquidTogglePill(
+                                title: t.bounceToggle,
+                                isOn: folder.bounceOnNewBadge,
+                                onToggle: { newVal in
+                                    var updated = folder
+                                    updated.bounceOnNewBadge = newVal
+                                    store.updateFolder(updated)
+                                }
+                            )
+                        }
+
+                        Text(t.silentLaunchDetailHint)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 0)
+                    }
                 }
             }
-            .padding(16)
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(glassCardBackground)
 
-            // Card 4: Display, Auto-Hide, Hover-to-Open & Opt-In Window Previews
-            behaviorAndDisplaySettingsCard(t: t)
-
-            // Card 5: Global Hotkeys & Focus Profiles
-            hotkeysAndProfilesSettingsCard(t: t)
-
-            // Card 6: Config Backup / Import & Native GitHub Releases Update Checker
+            // Card B: Config Backup / Import & Native GitHub Releases Update Checker
             backupAndUpdateSettingsCard(t: t)
 
-            // Card 7: Reset & Recovery Center
+            // Card C: Reset & Recovery Center
             HStack(spacing: 10) {
                 Text(t.resetSectionTitle)
                     .font(.system(size: 13, weight: .bold))
@@ -780,10 +998,12 @@ struct StudioView: View {
                     .buttonStyle(.liquidPlain)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(glassCardBackground)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - v0.5.0 Settings Cards (Display/Behavior, Hotkeys/Profiles, Backup/Updates)
@@ -791,9 +1011,44 @@ struct StudioView: View {
     private func behaviorAndDisplaySettingsCard(t: L10n) -> some View {
         let displays = CustomDockController.connectedDisplays()
 
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(t.behaviorDisplaySection)
-                .font(.system(size: 13.5, weight: .bold))
+        return VStack(alignment: .leading, spacing: 10) {
+            // 0. Native Dock Takeover Quick Toggle
+            HStack(spacing: 10) {
+                Image(systemName: store.config.takeoverNativeDock ? "dock.rectangle" : "shield.lefthalf.filled")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(store.config.takeoverNativeDock ? .accentColor : .green)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill((store.config.takeoverNativeDock ? Color.accentColor : Color.green).opacity(0.14)))
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(store.config.takeoverNativeDock ? t.dockTakeoverModeTitle : t.dockPreviewModeTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(store.config.takeoverNativeDock ? t.takeoverActiveHint : t.previewSafetyHint)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    store.setTakeoverNativeDock(!store.config.takeoverNativeDock)
+                } label: {
+                    Text(store.isTransitioningTakeover ? t.switchingDockBtn : (store.config.takeoverNativeDock ? t.restoreNativeDockBtn : t.enableTakeoverBtn))
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundColor(store.config.takeoverNativeDock ? Color(red: 0.08, green: 0.11, blue: 0.18) : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(store.config.takeoverNativeDock ? Color.white.opacity(0.88) : Color.accentColor))
+                }
+                .buttonStyle(.liquidPlain)
+                .disabled(store.isTransitioningTakeover)
+                .opacity(store.isTransitioningTakeover ? 0.65 : 1.0)
+            }
+
+            Divider().opacity(0.24)
 
             // 1. Visibility & Fullscreen Auto-Hide
             VStack(alignment: .leading, spacing: 6) {
@@ -899,8 +1154,8 @@ struct StudioView: View {
 
             Divider().opacity(0.28)
 
-            // 3. Hover-to-Open Folder
-            HStack(spacing: 12) {
+            // 3. Hover-to-Open Folder & Opt-in Hover Window Previews (compact)
+            HStack(spacing: 10) {
                 LiquidTogglePill(
                     title: t.hoverToOpenLabel,
                     isOn: store.config.hoverToOpenFolder,
@@ -918,52 +1173,42 @@ struct StudioView: View {
                         onChange: { store.setHoverOpenDelayMs(Int(round($0))) }
                     )
                 }
-                Spacer()
-            }
 
-            Divider().opacity(0.28)
+                LiquidTogglePill(
+                    title: t.windowPreviewLabel,
+                    isOn: store.config.enableWindowPreview,
+                    onToggle: { store.setEnableWindowPreview($0) }
+                )
 
-            // 4. Opt-in Hover Window Previews (Off by default)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    LiquidTogglePill(
-                        title: t.windowPreviewLabel,
-                        isOn: store.config.enableWindowPreview,
-                        onToggle: { store.setEnableWindowPreview($0) }
-                    )
-
-                    if store.config.enableWindowPreview {
-                        let granted = WindowPreviewService.hasScreenRecordingPermission
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(granted ? Color.green : Color.orange)
-                                .frame(width: 7, height: 7)
-                            Text(granted ? t.screenRecordingGranted : t.screenRecordingMissing)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.secondary)
-                            if !granted {
-                                Button(t.grantScreenRecordingBtn) {
-                                    WindowPreviewService.requestScreenRecordingPermission()
-                                }
-                                .buttonStyle(.liquidPlain)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.orange))
+                if store.config.enableWindowPreview {
+                    let granted = WindowPreviewService.hasScreenRecordingPermission
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(granted ? Color.green : Color.orange)
+                            .frame(width: 6.5, height: 6.5)
+                        Text(granted ? t.screenRecordingGranted : t.screenRecordingMissing)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        if !granted {
+                            Button(t.grantScreenRecordingBtn) {
+                                WindowPreviewService.requestScreenRecordingPermission()
                             }
+                            .buttonStyle(.liquidPlain)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(Color.orange))
                         }
                     }
-                    Spacer()
                 }
-
-                Text(t.windowPreviewHint)
-                    .font(.system(size: 10.5))
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
         }
-        .padding(16)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(glassCardBackground)
     }
 
@@ -1044,7 +1289,43 @@ struct StudioView: View {
                 }
             }
 
-            Divider().opacity(0.28)
+            // 3. Toggle Studio Hotkey (⌥S default — zero extra permissions)
+            HStack(spacing: 10) {
+                LiquidTogglePill(
+                    title: t.hotkeyToggleStudioLabel,
+                    isOn: store.config.toggleStudioHotKey.enabled,
+                    onToggle: { enabled in
+                        var updated = store.config.toggleStudioHotKey
+                        updated.enabled = enabled
+                        store.setToggleStudioHotKey(updated)
+                    }
+                )
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    ForEach(GlobalHotKeyShortcut.toggleStudioPresets, id: \.displayString) { preset in
+                        let selected = store.config.toggleStudioHotKey.keyCode == preset.keyCode
+                            && store.config.toggleStudioHotKey.modifiers == preset.modifiers
+                        Button(preset.displayString) {
+                            var updated = preset
+                            updated.enabled = store.config.toggleStudioHotKey.enabled
+                            store.setToggleStudioHotKey(updated)
+                        }
+                        .buttonStyle(.liquidPlain)
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium, design: .rounded))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                                .overlay(Capsule().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1))
+                        )
+                        .foregroundColor(selected ? .accentColor : .secondary)
+                    }
+                }
+            }
+
+            Divider().opacity(0.24)
 
             // 3. Focus Profiles
             VStack(alignment: .leading, spacing: 9) {
@@ -1751,13 +2032,13 @@ struct StudioView: View {
             showPermissionBanner: false,
             showDemoBanner: false
         )
-        let systemIsDark = colorScheme == .dark
-        let popTint = store.config.popoverSurfaceTint
-        let popIsDark = popTint.resolvedIsDark(systemIsDark: systemIsDark)
-        let popColor = popTint.resolvedBaseColor(systemIsDark: systemIsDark)
+        let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let popPalette = store.popoverAdaptivePalette(systemIsDark: systemIsDark)
+        let popIsDark = !popPalette.isLight
+        let popColor = popPalette.baseSurface.swiftUIColor
         let popOpacity = max(0.15, min(store.config.popoverBackgroundOpacity, 1.0))
-        let primaryInk = popIsDark ? Color.white : Color(red: 0.08, green: 0.11, blue: 0.18)
-        let secondaryInk = popIsDark ? Color.white.opacity(0.66) : Color(red: 0.36, green: 0.42, blue: 0.50)
+        let primaryInk = popPalette.inkPrimary.swiftUIColor
+        let secondaryInk = popPalette.inkSecondary.swiftUIColor
         let isSingleRowCapsule = folder.popoverStyle == .horizontalCapsule && !apps.isEmpty && metrics.rows == 1
         let bubbleShape = PopoverBubbleShape(
             cornerRadius: isSingleRowCapsule ? 18 : 20,
@@ -1808,7 +2089,7 @@ struct StudioView: View {
                         )
                         .background(
                             ZStack {
-                                Color(popColor).opacity(popOpacity)
+                                popColor.opacity(popOpacity)
                                 LinearGradient(
                                     colors: [Color.white.opacity(popIsDark ? 0.10 : 0.45), Color.clear],
                                     startPoint: .top,
@@ -1977,17 +2258,18 @@ struct StudioView: View {
     }
 
     private func liveMiniDockAnchor(folder: FolderGroupConfig, apps: [TrackedApp]) -> some View {
-        let dockFill = Color(store.config.dockSurfaceTint.baseColor).opacity(max(0.32, store.config.dockBackgroundOpacity))
+        let dockPalette = store.dockAdaptivePalette
+        let dockFill = dockPalette.baseSurface.swiftUIColor.opacity(max(0.32, store.config.dockBackgroundOpacity))
         return HStack(spacing: 7) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(Color.white.opacity(0.18))
+                .fill(dockPalette.divider.swiftUIColor)
                 .frame(width: 18, height: 18)
             Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
                 .resizable()
                 .frame(width: 22, height: 22)
                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(Color.white.opacity(0.18))
+                .fill(dockPalette.divider.swiftUIColor)
                 .frame(width: 18, height: 18)
         }
         .padding(.horizontal, 10)
@@ -1995,7 +2277,7 @@ struct StudioView: View {
         .background(
             Capsule()
                 .fill(dockFill)
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(dockPalette.isLight ? 0.65 : 0.28), lineWidth: 0.8))
         )
     }
 
@@ -2095,6 +2377,7 @@ struct StudioView: View {
             if !store.isAccessibilityGranted {
                 Button {
                     state.isShowingSettings = true
+                    state.settingsTab = .system
                 } label: {
                     HStack(spacing: 4) {
                         Circle().fill(Color.orange).frame(width: 6, height: 6)
@@ -2163,11 +2446,15 @@ struct StudioView: View {
     // MARK: - Helpers
 
     private var glassCardBackground: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(Color.primary.opacity(0.045))
+        let pal = studioPalette
+        return RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(pal.cardFillRGB.swiftUIColor.opacity(pal.cardFillAlpha))
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.38), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(
+                        pal.isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.72),
+                        lineWidth: 1
+                    )
             )
     }
 

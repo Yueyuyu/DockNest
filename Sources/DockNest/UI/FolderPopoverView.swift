@@ -230,9 +230,9 @@ struct FolderPopoverView: View {
         let apps = store.activeTrackedApps
         let style = currentFolder?.popoverStyle ?? .compactGrid
         let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let popTint = store.config.popoverSurfaceTint
-        let isDark = popTint.resolvedIsDark(systemIsDark: systemIsDark)
-        let popColor = popTint.resolvedBaseColor(systemIsDark: systemIsDark)
+        let palette = store.popoverAdaptivePalette(systemIsDark: systemIsDark)
+        let isDark = !palette.isLight
+        let popColor = palette.baseSurface.swiftUIColor
         let popOpacity = max(0.15, min(store.config.popoverBackgroundOpacity, 1.0))
         let showPermBanner = !store.isAccessibilityGranted && !store.isDemoMode
         let metrics = FolderPopoverMetrics.compute(
@@ -249,8 +249,8 @@ struct FolderPopoverView: View {
             pointerOffsetX: viewState.pointerOffsetX
         )
 
-        let primaryInk = isDark ? Color.white : Color(red: 0.07, green: 0.10, blue: 0.17)
-        let secondaryInk = isDark ? Color.white.opacity(0.66) : Color(red: 0.34, green: 0.40, blue: 0.49)
+        let primaryInk = palette.inkPrimary.swiftUIColor
+        let secondaryInk = palette.inkSecondary.swiftUIColor
 
         ZStack {
             VisualEffectBackdrop(
@@ -259,7 +259,7 @@ struct FolderPopoverView: View {
                 alpha: CGFloat(max(0.35, min(popOpacity + 0.18, 1.0)))
             )
 
-            Color(popColor)
+            popColor
                 .opacity(popOpacity)
 
             LinearGradient(
@@ -279,7 +279,7 @@ struct FolderPopoverView: View {
                     metrics: metrics,
                     showPermBanner: showPermBanner,
                     t: t,
-                    isDark: isDark,
+                    palette: palette,
                     primaryInk: primaryInk,
                     secondaryInk: secondaryInk
                 )
@@ -289,7 +289,7 @@ struct FolderPopoverView: View {
                     metrics: metrics,
                     showPermBanner: showPermBanner,
                     t: t,
-                    isDark: isDark,
+                    palette: palette,
                     primaryInk: primaryInk,
                     secondaryInk: secondaryInk
                 )
@@ -326,10 +326,11 @@ struct FolderPopoverView: View {
         metrics: FolderPopoverMetrics,
         showPermBanner: Bool,
         t: L10n,
-        isDark: Bool,
+        palette: AdaptiveSurfacePalette,
         primaryInk: Color,
         secondaryInk: Color
     ) -> some View {
+        let isDark = !palette.isLight
         let pillFill = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055)
 
         return VStack(spacing: 8) {
@@ -349,7 +350,7 @@ struct FolderPopoverView: View {
                     ForEach(apps) { app in
                         AppTileView(
                             app: app,
-                            isDark: isDark,
+                            palette: palette,
                             primaryInk: primaryInk,
                             compactCapsule: true,
                             isEditing: viewState.isEditing,
@@ -421,14 +422,15 @@ struct FolderPopoverView: View {
         metrics: FolderPopoverMetrics,
         showPermBanner: Bool,
         t: L10n,
-        isDark: Bool,
+        palette: AdaptiveSurfacePalette,
         primaryInk: Color,
         secondaryInk: Color
     ) -> some View {
+        let isDark = !palette.isLight
         let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: metrics.columns)
 
         return VStack(spacing: 11) {
-            headerBar(t: t, isDark: isDark, primaryInk: primaryInk, secondaryInk: secondaryInk)
+            headerBar(t: t, palette: palette, primaryInk: primaryInk, secondaryInk: secondaryInk)
                 .zIndex(50)
 
             if showPermBanner {
@@ -448,7 +450,7 @@ struct FolderPopoverView: View {
                 columns: columns,
                 compactCapsule: metrics.style == .horizontalCapsule,
                 t: t,
-                isDark: isDark,
+                palette: palette,
                 primaryInk: primaryInk,
                 secondaryInk: secondaryInk
             )
@@ -463,7 +465,8 @@ struct FolderPopoverView: View {
 
     // MARK: - Shared Header, Buttons & Banners
 
-    private func headerBar(t: L10n, isDark: Bool, primaryInk: Color, secondaryInk: Color) -> some View {
+    private func headerBar(t: L10n, palette: AdaptiveSurfacePalette, primaryInk: Color, secondaryInk: Color) -> some View {
+        let isDark = !palette.isLight
         let pillFill = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055)
 
         return HStack(spacing: 7) {
@@ -475,10 +478,10 @@ struct FolderPopoverView: View {
             if let summary = store.activeDockBadgeSummary {
                 Text(summary)
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
+                    .foregroundColor(palette.badgeText.swiftUIColor)
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 1.5)
-                    .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                    .background(Capsule().fill(palette.badgeFill.swiftUIColor))
             }
 
             Spacer(minLength: 6)
@@ -617,7 +620,7 @@ struct FolderPopoverView: View {
         columns: [GridItem],
         compactCapsule: Bool,
         t: L10n,
-        isDark: Bool,
+        palette: AdaptiveSurfacePalette,
         primaryInk: Color,
         secondaryInk: Color
     ) -> some View {
@@ -645,7 +648,7 @@ struct FolderPopoverView: View {
                         ForEach(apps) { app in
                             AppTileView(
                                 app: app,
-                                isDark: isDark,
+                                palette: palette,
                                 primaryInk: primaryInk,
                                 compactCapsule: compactCapsule,
                                 isEditing: viewState.isEditing,
@@ -807,7 +810,7 @@ func extractDroppedFileURLs(from providers: [NSItemProvider], completion: @escap
 
 private struct AppTileView: View {
     let app: TrackedApp
-    let isDark: Bool
+    let palette: AdaptiveSurfacePalette
     let primaryInk: Color
     var compactCapsule: Bool = false
     let isEditing: Bool
@@ -818,13 +821,22 @@ private struct AppTileView: View {
     let onRemove: () -> Void
 
     var body: some View {
+        let isDark = !palette.isLight
         let iconSize: CGFloat = compactCapsule ? 44 : 52
         let corner: CGFloat = compactCapsule ? 11.5 : 13.5
         let basePad = compactCapsule
             ? Color.clear
             : (isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.036))
         let hoverPad = isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075)
-        let unreadRing = isDark ? Color(red: 0.10, green: 0.12, blue: 0.17) : Color.white
+        let unreadRing = palette.badgeHalo.swiftUIColor
+        let badgeFill = palette.badgeFill.swiftUIColor
+        let badgeText = palette.badgeText.swiftUIColor
+        let runningDotColor = DockRGBColor.solveContrast(
+            on: palette.baseSurface,
+            base: DockRGBColor(red: 0.18, green: 0.80, blue: 0.44),
+            minContrast: 3.0,
+            preferDarker: palette.isLight
+        ).swiftUIColor
 
         VStack(spacing: compactCapsule ? 4 : 6) {
             ZStack(alignment: .topTrailing) {
@@ -834,7 +846,7 @@ private struct AppTileView: View {
                     .frame(width: iconSize, height: iconSize)
                     .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                     .shadow(
-                        color: app.hasAnyUnread ? Color.red.opacity(0.28) : Color.black.opacity(isDark ? 0.34 : 0.14),
+                        color: app.hasAnyUnread ? badgeFill.opacity(0.28) : Color.black.opacity(isDark ? 0.34 : 0.14),
                         radius: app.hasAnyUnread ? 7 : 4,
                         y: 2.5
                     )
@@ -853,15 +865,19 @@ private struct AppTileView: View {
                 } else if let badge = app.displayBadgeText {
                     Text(badge)
                         .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, badge.count > 1 ? 5.5 : 0)
-                        .frame(minWidth: 19, minHeight: 19)
+                        .foregroundColor(badgeText)
+                        .padding(.horizontal, badge.count > 1 ? 6 : 0)
+                        .frame(minWidth: 20, minHeight: 20)
                         .background(
-                            Capsule()
-                                .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
-                                .overlay(Capsule().strokeBorder(unreadRing, lineWidth: 1.8))
+                            ZStack {
+                                Capsule()
+                                    .fill(unreadRing)
+                                Capsule()
+                                    .fill(badgeFill)
+                                    .padding(1.6)
+                            }
                         )
-                        .shadow(color: Color.red.opacity(0.35), radius: 3.5, y: 1)
+                        .shadow(color: badgeFill.opacity(0.35), radius: 3.5, y: 1)
                         .offset(x: 6, y: -5)
                 }
             }
@@ -869,7 +885,7 @@ private struct AppTileView: View {
             HStack(spacing: compactCapsule ? 3 : 4) {
                 if app.isRunning {
                     Circle()
-                        .fill(Color(red: 0.18, green: 0.80, blue: 0.44))
+                        .fill(runningDotColor)
                         .frame(width: 4.5, height: 4.5)
                 }
                 Text(app.name)
@@ -891,7 +907,7 @@ private struct AppTileView: View {
                             isFileDropTargeted
                                 ? Color.accentColor
                                 : (app.hasAnyUnread
-                                    ? Color.red.opacity(isDark ? 0.26 : 0.18)
+                                    ? badgeFill.opacity(isDark ? 0.30 : 0.22)
                                     : (compactCapsule ? Color.clear : Color.white.opacity(isDark ? 0.06 : 0.45))),
                             lineWidth: isFileDropTargeted ? 2.0 : 0.8
                         )

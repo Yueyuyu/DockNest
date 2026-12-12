@@ -241,11 +241,13 @@ struct LiquidMoreMenu: View {
 
 /// Modern Liquid Glass capsule toggle pill (replaces dated macOS square checkboxes).
 struct LiquidTogglePill: View {
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
     let isOn: Bool
     let onToggle: (Bool) -> Void
 
     var body: some View {
+        let isDark = colorScheme == .dark
         Button {
             withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) {
                 onToggle(!isOn)
@@ -254,7 +256,7 @@ struct LiquidTogglePill: View {
             HStack(spacing: 7) {
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule()
-                        .fill(isOn ? Color.accentColor : Color.primary.opacity(0.16))
+                        .fill(isOn ? Color.accentColor : Color.primary.opacity(isDark ? 0.22 : 0.16))
                         .frame(width: 26, height: 15)
                     Circle()
                         .fill(Color.white)
@@ -265,7 +267,7 @@ struct LiquidTogglePill: View {
 
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(isOn ? .primary : .secondary)
+                    .foregroundColor(isOn ? (isDark ? .white : Color(red: 0.08, green: 0.11, blue: 0.18)) : .secondary)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -273,10 +275,12 @@ struct LiquidTogglePill: View {
             .padding(.vertical, 5.5)
             .background(
                 Capsule()
-                    .fill(isOn ? Color.white.opacity(0.68) : Color.primary.opacity(0.05))
+                    .fill(isOn ? (isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.84)) : Color.primary.opacity(0.06))
                     .overlay(
                         Capsule().strokeBorder(
-                            isOn ? Color.white.opacity(0.85) : Color.white.opacity(0.30),
+                            isOn
+                                ? (isDark ? Color.white.opacity(0.26) : Color.white.opacity(0.95))
+                                : Color.white.opacity(isDark ? 0.12 : 0.32),
                             lineWidth: 1
                         )
                     )
@@ -288,6 +292,7 @@ struct LiquidTogglePill: View {
 
 /// Modern Liquid Glass compact size/percent stepper with generous hit targets.
 struct LiquidSizeStepper: View {
+    @Environment(\.colorScheme) private var colorScheme
     let label: String
     let value: Double
     let minVal: Double
@@ -297,6 +302,7 @@ struct LiquidSizeStepper: View {
     let onChange: (Double) -> Void
 
     var body: some View {
+        let isDark = colorScheme == .dark
         HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 12, weight: .medium))
@@ -339,7 +345,7 @@ struct LiquidSizeStepper: View {
             .background(
                 Capsule()
                     .fill(Color.primary.opacity(0.06))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.38), lineWidth: 1))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(isDark ? 0.16 : 0.42), lineWidth: 1))
             )
         }
     }

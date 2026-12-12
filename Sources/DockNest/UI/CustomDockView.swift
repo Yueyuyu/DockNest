@@ -33,25 +33,26 @@ final class CustomDockUIState: ObservableObject {
 
 /// Isolated Equatable background layer — guarantees 0 backdrop redraws & 0 WindowServer flicker during drag.
 private struct DockGlassBackdropView: View, Equatable {
-    let tint: DockSurfaceTint
+    let palette: AdaptiveSurfacePalette
     let alpha: Double
     let cornerRadius: CGFloat
     let isPopOutDropActive: Bool
 
     var body: some View {
+        let isDark = !palette.isLight
         ZStack {
             VisualEffectBackdrop(
-                material: tint.isDark ? .hudWindow : .popover,
+                material: isDark ? .hudWindow : .popover,
                 blendingMode: .behindWindow,
                 alpha: max(0.08, min(alpha, 1.0))
             )
 
-            Color(tint.baseColor)
+            palette.baseSurface.swiftUIColor
                 .opacity(alpha)
 
             LinearGradient(
                 colors: [
-                    Color.white.opacity((tint.isDark ? 0.14 : 0.28) * max(0.25, alpha)),
+                    Color.white.opacity((isDark ? 0.14 : 0.28) * max(0.25, alpha)),
                     Color.white.opacity(0.02 * alpha),
                     Color.clear
                 ],
@@ -67,8 +68,8 @@ private struct DockGlassBackdropView: View, Equatable {
                         ? LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.75)], startPoint: .top, endPoint: .bottom)
                         : LinearGradient(
                             colors: [
-                                Color.white.opacity(tint.isDark ? 0.32 : 0.78),
-                                Color.white.opacity(tint.isDark ? 0.10 : 0.28)
+                                Color.white.opacity(isDark ? 0.32 : 0.78),
+                                Color.white.opacity(isDark ? 0.10 : 0.28)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -137,7 +138,7 @@ struct CustomDockView: View {
             .background(
                 ZStack {
                     DockGlassBackdropView(
-                        tint: store.config.dockSurfaceTint,
+                        palette: store.dockAdaptivePalette,
                         alpha: store.config.dockBackgroundOpacity,
                         cornerRadius: dockCornerRadius,
                         isPopOutDropActive: state.isPopOutDropActive
@@ -610,17 +611,22 @@ private struct CustomDockIconsStrip: View {
                     )
 
                 if let badge = badgeText {
+                    let dockPalette = store.dockAdaptivePalette
                     Text(badge)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, badge.count > 1 ? 5 : 0)
-                        .frame(minWidth: 19, minHeight: 19)
+                        .foregroundColor(dockPalette.badgeText.swiftUIColor)
+                        .padding(.horizontal, badge.count > 1 ? 6 : 0)
+                        .frame(minWidth: 20, minHeight: 20)
                         .background(
-                            Capsule()
-                                .fill(Color(red: 1.0, green: 0.23, blue: 0.19))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.95), lineWidth: 1.4))
+                            ZStack {
+                                Capsule()
+                                    .fill(dockPalette.badgeHalo.swiftUIColor.opacity(0.95))
+                                Capsule()
+                                    .fill(dockPalette.badgeFill.swiftUIColor)
+                                    .padding(1.5)
+                            }
                         )
-                        .shadow(color: Color.red.opacity(0.45), radius: 3, y: 1)
+                        .shadow(color: dockPalette.badgeFill.swiftUIColor.opacity(0.45), radius: 3, y: 1)
                         .offset(x: 5, y: -4)
                 }
             }
@@ -651,7 +657,7 @@ private struct CustomDockIconsStrip: View {
             }
 
             Circle()
-                .fill(isRunning && !isDragging ? (store.config.dockSurfaceTint.isDark ? Color.white.opacity(0.88) : Color.black.opacity(0.68)) : Color.clear)
+                .fill(isRunning && !isDragging ? store.dockAdaptivePalette.runningDot.swiftUIColor : Color.clear)
                 .frame(width: 4.5, height: 4.5)
         }
         .contentShape(Rectangle())
@@ -760,7 +766,7 @@ private struct CustomDockIconsStrip: View {
 
     private var dockDivider: some View {
         RoundedRectangle(cornerRadius: 1)
-            .fill(store.config.dockSurfaceTint.isDark ? Color.white.opacity(0.26) : Color.black.opacity(0.18))
+            .fill(store.dockAdaptivePalette.divider.swiftUIColor)
             .frame(width: 1.2, height: effectiveIconSize * 0.62)
             .padding(.horizontal, 5)
             .padding(.bottom, 8)

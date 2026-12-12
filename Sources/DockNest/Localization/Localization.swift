@@ -629,4 +629,63 @@ struct L10n {
     var livePopoverClickHint: String {
         pick("点击预览图可弹出真实悬浮窗", "Click preview to open live popover", "クリックで実物ポップオーバーを表示", "미리보기 클릭 시 실제 팝오버 열기")
     }
+
+    // MARK: - v0.6.0 Adaptive Color Engine, 4-Way Studio Theme, 3-Tab Settings & Entry Closure
+
+    var settingsTabAppearance: String {
+        pick("外观与配色", "Appearance", "外観と配色", "외관 및 색상")
+    }
+    var settingsTabBehavior: String {
+        pick("窗口与热键", "Dock & Hotkeys", "Dock とショートカット", "Dock 및 단축키")
+    }
+    var settingsTabSystem: String {
+        pick("启动与系统", "Startup & System", "起動とシステム", "시작 및 시스템")
+    }
+
+    var studioThemeLabel: String {
+        pick("工作台主题", "Studio Theme", "Studio テーマ", "Studio 테마")
+    }
+    func studioThemeName(_ mode: StudioThemeMode) -> String {
+        switch mode {
+        case .followSystem:
+            return pick("跟随系统", "System", "システム", "시스템")
+        case .light:
+            return pick("亮版", "Light", "ライト", "라이트")
+        case .dark:
+            return pick("暗版", "Dark", "ダーク", "다크")
+        case .followDock:
+            return pick("跟随程序坞", "Follow Dock", "Dock 連動", "Dock 연동")
+        }
+    }
+
+    var customColorLabel: String {
+        pick("自由取色", "Custom", "カスタム", "사용자 색")
+    }
+    var customColorClearBtn: String {
+        pick("恢复预设", "Preset", "プリセット", "프리셋")
+    }
+    var adaptiveLightInkTag: String {
+        pick("浅底深墨", "Light · Dark Ink", "明背景・濃字", "밝은 배경")
+    }
+    var adaptiveDarkInkTag: String {
+        pick("深底亮字", "Dark · Light Ink", "暗背景・明字", "어두운 배경")
+    }
+    var badgeCollisionGuardTag: String {
+        pick("红点撞色已避让", "Badge Contrast Guard", "赤バッジ回避中", "배지 충돌 회피")
+    }
+
+    var hotkeyToggleStudioLabel: String {
+        pick("呼出 / 隐藏工作台", "Toggle Studio", "Studio 表示切替", "Studio 열기/닫기")
+    }
+    var showMenuBarIconLabel: String {
+        pick("顶部菜单栏快捷入口", "Menu Bar Quick Entry", "メニューバー常駐", "메뉴 막대 아이콘")
+    }
+    var silentLaunchDetailHint: String {
+        pick(
+            "静默启动仅对开机登录项生效；手动点击图标或按快捷键仍会正常呼出工作台。",
+            "Silent launch applies to Login Item startup only; manual open or shortcut still shows Studio.",
+            "サイレント起動はログイン自動起動時のみ有効です。手動起動時は Studio を開きます。",
+            "조용한 시작은 로그인 자동 실행 시에만 적용되며, 직접 실행 시에는 Studio가 열립니다."
+        )
+    }
 }
