@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A native Liquid Glass macOS Dock replacement that truly collapses running apps into badge-aware folders.</strong><br/>
-  Pure Swift &amp; SwiftUI · Single Process · Dual Popover Styles · 120fps Physics Drag-to-Reorder · Zero Xcode Required
+  Pure Swift &amp; SwiftUI · Single Process · Dual Popover Styles · Drag-to-Reorder · Zero Xcode Required
 </p>
 
 <p align="center">
@@ -64,6 +64,8 @@ Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch p
 ---
 
 ## Highlights
+
+> **Unreleased.** Tap `⌥M` to cycle through unread apps or hold it for the list. Open Search, Shelf and Layouts with `⌥⇧Space`. Save a scene, assign it to a second display or undo layout changes. Window actions require a unique match. [Usage and verification notes in Chinese](docs/workspace.md)
 
 - **True Collapse of Running Apps & iOS-Style Merge/Pop-Out**: Once grouped inside a DockNest folder, apps stay neatly inside even while running — zero duplicate icons on the main bar. Drag any Dock app onto a folder or another app (hold `280ms`) to merge directly, or drag out of a popover back onto the Dock.
 - **2×2 Live Thumbnail + Global Hotkeys (`⌥M` / `⌥F` / `⌥S`) & Menu Bar Quick Entry**: Identify which child app received new messages directly on the 2×2 cover; background serial `AXStatusLabel` polling retains your last valid count on transient errors. Press **`⌥M`** to jump/cycle through unread apps, **`⌥F`** to toggle your primary folder, **`⌥S`** to toggle Studio, or access quick actions from the optional top menu bar icon.
@@ -131,10 +133,10 @@ open /Applications/DockNest.app
 
 ## Permissions & Safety Guarantee
 
-- **Accessibility Permission (Read-Only)**: Used exclusively on-device to read `AXStatusLabel` unread counts from `com.apple.dock` (still readable even while native Dock auto-hide is enabled).
+- **Accessibility** lets DockNest read `AXStatusLabel` and check full-screen state. Selecting a preview action can raise, minimize or close a window. Minimize and Close are disabled when DockNest cannot identify one target.
 - **Automation Permission (Optional, One-Time)**: Used with macOS `System Events` so Dock takeover & restore glide smoothly with zero `killall Dock` desktop stutter; if declined, automatically falls back to `CFPreferences` + Dock restart.
 - **Screen Recording Permission (Optional, Off by Default)**: Never requested unless you explicitly enable **Hover Window Previews** in Settings. Without it, window preview degrades gracefully to clean title cards.
-- **Zero Risk to Your Native Dock**: DockNest never deletes or mutates your native Dock's `persistent-apps`. Takeover toggles macOS's built-in `autohide` preference, verifies read-back on restore, and automatically restores your exact original settings whenever you click **Restore Native Dock** or quit DockNest.
+- **Native Dock recovery** preserves `persistent-apps`. DockNest backs up `autohide` and `autohide-delay` before takeover. Choosing **Restore Native Dock** or quitting normally triggers restoration and a read-back check. If the check fails, the backup is kept for another attempt.
 - **Manual Recovery Command** (in case of forced crash/power loss):
   ```bash
   defaults write com.apple.dock autohide -bool false && defaults delete com.apple.dock autohide-delay 2>/dev/null; killall Dock
@@ -148,25 +150,27 @@ open /Applications/DockNest.app
 DockNest/
 ├── VERSION                                  # Single source of truth for app & DMG versioning
 ├── Package.swift
-├── docs/                                    # App icon & visual README showcases
+├── docs/                                    # Workspace guide, release notes & screenshots
 ├── Sources/DockNest/
 │   ├── AppMain.swift                        # Single-instance reopen, menu bar entry, login-item silent launch & SIGTERM restore
 │   ├── Localization/Localization.swift      # Built-in EN / ZH / JA / KO strings
 │   ├── Models/
 │   │   ├── AdaptiveSurfaceEngine.swift      # 4-layer WCAG contrast math, Hue-Collision Guard & 4-way Studio palette
+│   │   ├── DockWorkspace.swift              # Scene layouts, undo snapshots and Dock capacity
 │   │   └── FolderModels.swift               # Resilient Codable config, popover styles, custom colors & hotkeys
 │   ├── Services/
 │   │   ├── AppCatalog.swift                 # Recursive app discovery (incl. Utilities) & icon cache
 │   │   ├── BadgeMonitor.swift               # Background AX polling, Focus Profiles, hotkey cycling & backup
 │   │   ├── DockPersistenceManager.swift     # Read-only native Dock app order inspector
-│   │   ├── GlobalHotKeyManager.swift        # Official Carbon global hotkeys (⌥M / ⌥F / ⌥S)
+│   │   ├── GlobalHotKeyManager.swift        # Carbon hotkeys, hold detection and registration feedback
 │   │   ├── LaunchAtLoginManager.swift       # Native SMAppService login item integration
 │   │   ├── NativeDockTakeoverManager.swift  # Zero-restart System Events takeover & verified CFPreferences fallback
 │   │   ├── UpdateCheckerService.swift       # Native GitHub Releases SemVer + SHA-256 updater
-│   │   └── WindowPreviewService.swift       # Opt-in ScreenCaptureKit live window preview backend
+│   │   └── WindowPreviewService.swift       # Optional thumbnails and verified window targeting
 │   └── UI/
+│       ├── AdditionalDocks.swift            # Secondary display launchers for assigned profiles
 │       ├── CustomDockController.swift       # Multi-display, fullscreen auto-hide, click-through & smooth glide
-│       ├── CustomDockView.swift             # 120fps physics drag, iOS merge, file drop & rich context menus
+│       ├── CustomDockView.swift             # Drag feedback, merging, overflow and file drop
 │       ├── DockTileRenderer.swift           # Cached 2x2 live thumbnail & SF Symbol cover renderer
 │       ├── FolderPanelController.swift      # Caret-anchored floating folder popover & hover-open bridge
 │       ├── FolderPopoverView.swift          # Smart Grid & Horizontal Capsule dual-style popover + file drop
@@ -174,7 +178,8 @@ DockNest/
 │       ├── OnboardingView.swift             # First-launch guided setup preserving existing folders
 │       ├── StudioView.swift                 # Adaptive 4-way Liquid Glass Studio, 3-tab settings & custom color pickers
 │       ├── StudioWindowController.swift     # Borderless frosted glass window host with theme appearance sync
-│       └── WindowPreviewPanelController.swift # Floating live window thumbnail preview card
+│       ├── WindowPreviewPanelController.swift # Window previews and action confirmation
+│       └── WorkspacePanel.swift             # Search, unread list, recent apps, file shelf and layouts
 ├── packaging/homebrew/Casks/docknest.rb     # Homebrew Cask formula
 ├── scripts/
 │   ├── generate_app_icon.swift              # CoreGraphics generator for Crystal Glass logo & .icns
@@ -183,7 +188,7 @@ DockNest/
 │   ├── build_app.sh                         # Release build (native or Universal arm64+x86_64) + sign
 │   ├── build_dmg.sh                         # Distributable Universal DMG packager + hdiutil verify
 │   ├── verify.sh                            # Zero-dependency regression test runner
-│   └── verify_regression.swift              # 13-check isolated regression suite covering core invariants
+│   └── verify_regression.swift              # 14-group isolated regression suite covering core invariants
 └── .github/workflows/release.yml            # macos-26 CI verification & Universal Release DMG + Cask builder
 ```
 
