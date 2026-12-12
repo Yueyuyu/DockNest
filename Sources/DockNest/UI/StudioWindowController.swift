@@ -57,6 +57,25 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func toggleStudio() {
+        if let existing = window, existing.isVisible && NSApp.isActive {
+            existing.orderOut(nil)
+        } else {
+            showStudioOrOnboarding()
+        }
+    }
+
+    func applyThemeAppearance() {
+        guard let win = window else { return }
+        let sysDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let studioPal = store.studioAdaptivePalette(systemIsDark: sysDark)
+        if let name = studioPal.nsAppearanceName {
+            win.appearance = NSAppearance(named: name)
+        } else {
+            win.appearance = nil
+        }
+    }
+
     func showOnboarding() {
         onboardingState.loadInstalledApps(l10n: store.l10n)
         let view = OnboardingView(
@@ -93,6 +112,7 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
             existing.contentViewController = hosting
             existing.setContentSize(size)
             existing.center()
+            applyThemeAppearance()
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
             return
@@ -122,6 +142,7 @@ final class StudioWindowController: NSObject, NSWindowDelegate {
         win.center()
 
         self.window = win
+        applyThemeAppearance()
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)
     }

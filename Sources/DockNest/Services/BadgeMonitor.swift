@@ -53,6 +53,10 @@ final class DockNestStore: ObservableObject {
     var onHotKeysChanged: (() -> Void)?
     /// Invoked when display strategy or auto-hide visibility mode changes.
     var onDisplayOrVisibilityChanged: (() -> Void)?
+    /// Invoked when Studio theme mode or Dock surface tint changes (for `followDock` appearance sync).
+    var onStudioAppearanceChanged: (() -> Void)?
+    /// Invoked when menu bar icon visibility, unread counts, language, or takeover state changes.
+    var onMenuBarStateChanged: (() -> Void)?
 
     private let configFileURL: URL
     private let trustChecker: TrustChecker
@@ -206,6 +210,47 @@ final class DockNestStore: ObservableObject {
     var activeDockBadgeSummary: String? {
         guard let id = activeFolder?.id else { return nil }
         return dockBadgeSummary(for: id)
+    }
+
+    var totalVisibleUnreadCount: Int {
+        visibleFolders.reduce(0) { acc, folder in
+            let apps = trackedApps(for: folder.id)
+            let count = apps.reduce(0) { $0 + $1.unreadCount }
+            if count > 0 { return acc + count }
+            return acc + (apps.contains(where: { $0.hasUnreadDot }) ? 1 : 0)
+        }
+    }
+
+    // MARK: - 4-Layer Adaptive Color Palettes (Dock, Popover & Studio)
+
+    var resolvedDockSurfaceRGB: DockRGBColor {
+        if let hex = config.dockCustomHex, let parsed = DockRGBColor(hex: hex) {
+            return parsed
+        }
+        return DockRGBColor(nsColor: config.dockSurfaceTint.baseColor)
+    }
+
+    var dockAdaptivePalette: AdaptiveSurfacePalette {
+        AdaptiveSurfacePalette(baseSurface: resolvedDockSurfaceRGB)
+    }
+
+    func resolvedPopoverSurfaceRGB(systemIsDark: Bool) -> DockRGBColor {
+        if let hex = config.popoverCustomHex, let parsed = DockRGBColor(hex: hex) {
+            return parsed
+        }
+        return DockRGBColor(nsColor: config.popoverSurfaceTint.resolvedBaseColor(systemIsDark: systemIsDark))
+    }
+
+    func popoverAdaptivePalette(systemIsDark: Bool) -> AdaptiveSurfacePalette {
+        AdaptiveSurfacePalette(baseSurface: resolvedPopoverSurfaceRGB(systemIsDark: systemIsDark))
+    }
+
+    func studioAdaptivePalette(systemIsDark: Bool) -> AdaptiveStudioPalette {
+        AdaptiveStudioPalette(
+            mode: config.studioThemeMode,
+            systemIsDark: systemIsDark,
+            dockSurface: resolvedDockSurfaceRGB
+        )
     }
 
     // MARK: - Single-Process Background Serial Polling Engine
@@ -381,6 +426,7 @@ final class DockNestStore: ObservableObject {
 
         if trackedAppsByFolder != nextFolderMap {
             trackedAppsByFolder = nextFolderMap
+            onMenuBarStateChanged?()
         }
 
         // 2. Build Liquid Glass Dock's pinned apps (read-only mirror of native Dock persistent-apps,
@@ -613,7 +659,21 @@ final class DockNestStore: ObservableObject {
 
     func setDockSurfaceTint(_ tint: DockSurfaceTint) {
         config.dockSurfaceTint = tint
+        config.dockCustomHex = nil
         saveConfig()
+        onStudioAppearanceChanged?()
+    }
+
+    func setDockCustomHex(_ hex: String?) {
+        config.dockCustomHex = DockRGBColor.normalizedHex(hex)
+        saveConfig()
+        onStudioAppearanceChanged?()
+    }
+
+    func clearDockCustomHex() {
+        config.dockCustomHex = nil
+        saveConfig()
+        onStudioAppearanceChanged?()
     }
 
     func setDockBackgroundOpacity(_ opacity: Double) {
@@ -623,6 +683,17 @@ final class DockNestStore: ObservableObject {
 
     func setPopoverSurfaceTint(_ tint: PopoverSurfaceTint) {
         config.popoverSurfaceTint = tint
+        config.popoverCustomHex = nil
+        saveConfig()
+    }
+
+    func setPopoverCustomHex(_ hex: String?) {
+        config.popoverCustomHex = DockRGBColor.normalizedHex(hex)
+        saveConfig()
+    }
+
+    func clearPopoverCustomHex() {
+        config.popoverCustomHex = nil
         saveConfig()
     }
 
@@ -631,14 +702,24 @@ final class DockNestStore: ObservableObject {
         saveConfig()
     }
 
+    func setStudioThemeMode(_ mode: StudioThemeMode) {
+        config.studioThemeMode = mode
+        saveConfig()
+        onStudioAppearanceChanged?()
+    }
+
     func resetAppearanceDefaults() {
         config.dockIconSize = 48
         config.dockIconSpacing = 0
         config.dockSurfaceTint = .darkSmoke
+        config.dockCustomHex = nil
         config.dockBackgroundOpacity = 0.58
         config.popoverSurfaceTint = .followSystem
+        config.popoverCustomHex = nil
         config.popoverBackgroundOpacity = 0.88
+        config.studioThemeMode = .followSystem
         saveConfig()
+        onStudioAppearanceChanged?()
         lastActionMessage = l10n.appearanceResetDone
     }
 
@@ -675,6 +756,10 @@ final class DockNestStore: ObservableObject {
         selectedFolderID = fresh.folders.first?.id
         saveConfig()
         rebuildDerivedStateSync()
+        onHotKeysChanged?()
+        onDisplayOrVisibilityChanged?()
+        onStudioAppearanceChanged?()
+        onMenuBarStateChanged?()
         lastActionMessage = l10n.corruptedConfigRecovered
         return backupURL
     }
@@ -696,6 +781,10 @@ final class DockNestStore: ObservableObject {
         selectedFolderID = fresh.folders.first?.id
         saveConfig()
         rebuildDerivedStateSync()
+        onHotKeysChanged?()
+        onDisplayOrVisibilityChanged?()
+        onStudioAppearanceChanged?()
+        onMenuBarStateChanged?()
         if !restored {
             lastActionMessage = l10n.dockRestoreFailed
         }
@@ -963,6 +1052,7 @@ final class DockNestStore: ObservableObject {
         }
         saveConfig()
         rebuildDerivedStateSync()
+        onMenuBarStateChanged?()
     }
 
     @discardableResult
@@ -1063,12 +1153,27 @@ final class DockNestStore: ObservableObject {
         config.jumpUnreadHotKey = shortcut
         saveConfig()
         onHotKeysChanged?()
+        onMenuBarStateChanged?()
     }
 
     func setToggleFolderHotKey(_ shortcut: GlobalHotKeyShortcut) {
         config.toggleFolderHotKey = shortcut
         saveConfig()
         onHotKeysChanged?()
+        onMenuBarStateChanged?()
+    }
+
+    func setToggleStudioHotKey(_ shortcut: GlobalHotKeyShortcut) {
+        config.toggleStudioHotKey = shortcut
+        saveConfig()
+        onHotKeysChanged?()
+        onMenuBarStateChanged?()
+    }
+
+    func setShowMenuBarIcon(_ enabled: Bool) {
+        config.showMenuBarIcon = enabled
+        saveConfig()
+        onMenuBarStateChanged?()
     }
 
     // MARK: - Config Export / Import (JSON Backup & Migration)
@@ -1100,6 +1205,8 @@ final class DockNestStore: ObservableObject {
         rebuildDerivedStateSync()
         onHotKeysChanged?()
         onDisplayOrVisibilityChanged?()
+        onStudioAppearanceChanged?()
+        onMenuBarStateChanged?()
         refreshNow()
         lastActionMessage = l10n.toastConfigImported(applied.folders.count)
         return applied.folders.count
@@ -1185,6 +1292,7 @@ final class DockNestStore: ObservableObject {
     func setLanguage(_ language: AppLanguage) {
         config.language = language
         saveConfig()
+        onMenuBarStateChanged?()
     }
 
     func skipOnboarding() {
@@ -1361,6 +1469,7 @@ final class DockNestStore: ObservableObject {
             config.preferTakeoverOnLaunch = pref
         }
         saveConfig()
+        onMenuBarStateChanged?()
     }
 
     private func saveConfig() {

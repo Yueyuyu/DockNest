@@ -8,13 +8,16 @@ final class GlobalHotKeyManager {
     private static let signature: OSType = 0x444E5354 // 'DNST'
     private static let jumpUnreadID: UInt32 = 1
     private static let toggleFolderID: UInt32 = 2
+    private static let toggleStudioID: UInt32 = 3
 
     private var eventHandlerRef: EventHandlerRef?
     private var jumpUnreadRef: EventHotKeyRef?
     private var toggleFolderRef: EventHotKeyRef?
+    private var toggleStudioRef: EventHotKeyRef?
 
     var onJumpToUnread: (() -> Void)?
     var onToggleFolder: (() -> Void)?
+    var onToggleStudio: (() -> Void)?
 
     init() {
         installHandlerIfNeeded()
@@ -27,20 +30,27 @@ final class GlobalHotKeyManager {
         if let ref = toggleFolderRef {
             UnregisterEventHotKey(ref)
         }
+        if let ref = toggleStudioRef {
+            UnregisterEventHotKey(ref)
+        }
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
         }
     }
 
-    func apply(jumpUnread: GlobalHotKeyShortcut, toggleFolder: GlobalHotKeyShortcut) {
+    func apply(jumpUnread: GlobalHotKeyShortcut, toggleFolder: GlobalHotKeyShortcut, toggleStudio: GlobalHotKeyShortcut = .defaultToggleStudio) {
         unregister(&jumpUnreadRef)
         unregister(&toggleFolderRef)
+        unregister(&toggleStudioRef)
 
         if jumpUnread.enabled {
             jumpUnreadRef = register(shortcut: jumpUnread, id: Self.jumpUnreadID)
         }
         if toggleFolder.enabled {
             toggleFolderRef = register(shortcut: toggleFolder, id: Self.toggleFolderID)
+        }
+        if toggleStudio.enabled {
+            toggleStudioRef = register(shortcut: toggleStudio, id: Self.toggleStudioID)
         }
     }
 
@@ -101,6 +111,8 @@ final class GlobalHotKeyManager {
             onJumpToUnread?()
         case Self.toggleFolderID:
             onToggleFolder?()
+        case Self.toggleStudioID:
+            onToggleStudio?()
         default:
             break
         }

@@ -31,7 +31,7 @@ enum UpdateCheckerService {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "v", with: "", options: [.anchored, .caseInsensitive])
-            ?? "0.5.0"
+            ?? "0.5.1"
     }
 
     /// Strict semantic version comparison (`"0.5.0" > "0.4.10"`).

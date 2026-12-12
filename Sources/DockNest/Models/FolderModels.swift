@@ -302,6 +302,7 @@ struct GlobalHotKeyShortcut: Codable, Equatable {
 
     static let defaultJumpUnread = GlobalHotKeyShortcut(enabled: true, keyCode: 46, modifiers: optionMask) // ⌥M
     static let defaultToggleFolder = GlobalHotKeyShortcut(enabled: true, keyCode: 3, modifiers: optionMask) // ⌥F
+    static let defaultToggleStudio = GlobalHotKeyShortcut(enabled: true, keyCode: 1, modifiers: optionMask) // ⌥S
 
     static let jumpUnreadPresets: [GlobalHotKeyShortcut] = [
         GlobalHotKeyShortcut(enabled: true, keyCode: 46, modifiers: optionMask),                 // ⌥M
@@ -315,6 +316,13 @@ struct GlobalHotKeyShortcut: Codable, Equatable {
         GlobalHotKeyShortcut(enabled: true, keyCode: 2, modifiers: optionMask),                  // ⌥D
         GlobalHotKeyShortcut(enabled: true, keyCode: 19, modifiers: controlMask),                // ⌃2
         GlobalHotKeyShortcut(enabled: true, keyCode: 3, modifiers: controlMask | optionMask)     // ⌃⌥F
+    ]
+
+    static let toggleStudioPresets: [GlobalHotKeyShortcut] = [
+        GlobalHotKeyShortcut(enabled: true, keyCode: 1, modifiers: optionMask),                  // ⌥S
+        GlobalHotKeyShortcut(enabled: true, keyCode: 5, modifiers: optionMask),                  // ⌥G
+        GlobalHotKeyShortcut(enabled: true, keyCode: 20, modifiers: controlMask),                // ⌃3
+        GlobalHotKeyShortcut(enabled: true, keyCode: 1, modifiers: controlMask | optionMask)     // ⌃⌥S
     ]
 
     var displayString: String {
@@ -379,14 +387,19 @@ struct DockNestAppConfig: Codable, Equatable {
     var enableWindowPreview: Bool
     var jumpUnreadHotKey: GlobalHotKeyShortcut
     var toggleFolderHotKey: GlobalHotKeyShortcut
+    var toggleStudioHotKey: GlobalHotKeyShortcut
+    var showMenuBarIcon: Bool
     var focusProfiles: [FocusProfile]
     var activeProfileID: String?
     var dockIconSize: Double
     var dockIconSpacing: Double
     var dockSurfaceTint: DockSurfaceTint
+    var dockCustomHex: String?
     var dockBackgroundOpacity: Double
     var popoverSurfaceTint: PopoverSurfaceTint
+    var popoverCustomHex: String?
     var popoverBackgroundOpacity: Double
+    var studioThemeMode: StudioThemeMode
     var pollIntervalSeconds: Double
     var language: AppLanguage
     var folders: [FolderGroupConfig]
@@ -407,14 +420,19 @@ struct DockNestAppConfig: Codable, Equatable {
         case enableWindowPreview
         case jumpUnreadHotKey
         case toggleFolderHotKey
+        case toggleStudioHotKey
+        case showMenuBarIcon
         case focusProfiles
         case activeProfileID
         case dockIconSize
         case dockIconSpacing
         case dockSurfaceTint
+        case dockCustomHex
         case dockBackgroundOpacity
         case popoverSurfaceTint
+        case popoverCustomHex
         case popoverBackgroundOpacity
+        case studioThemeMode
         case pollIntervalSeconds
         case language
         case folders
@@ -435,14 +453,19 @@ struct DockNestAppConfig: Codable, Equatable {
         enableWindowPreview: Bool = false,
         jumpUnreadHotKey: GlobalHotKeyShortcut = .defaultJumpUnread,
         toggleFolderHotKey: GlobalHotKeyShortcut = .defaultToggleFolder,
+        toggleStudioHotKey: GlobalHotKeyShortcut = .defaultToggleStudio,
+        showMenuBarIcon: Bool = true,
         focusProfiles: [FocusProfile] = [],
         activeProfileID: String? = nil,
         dockIconSize: Double,
         dockIconSpacing: Double,
         dockSurfaceTint: DockSurfaceTint,
+        dockCustomHex: String? = nil,
         dockBackgroundOpacity: Double,
         popoverSurfaceTint: PopoverSurfaceTint = .followSystem,
+        popoverCustomHex: String? = nil,
         popoverBackgroundOpacity: Double = 0.88,
+        studioThemeMode: StudioThemeMode = .followSystem,
         pollIntervalSeconds: Double,
         language: AppLanguage,
         folders: [FolderGroupConfig],
@@ -461,14 +484,19 @@ struct DockNestAppConfig: Codable, Equatable {
         self.enableWindowPreview = enableWindowPreview
         self.jumpUnreadHotKey = jumpUnreadHotKey
         self.toggleFolderHotKey = toggleFolderHotKey
+        self.toggleStudioHotKey = toggleStudioHotKey
+        self.showMenuBarIcon = showMenuBarIcon
         self.focusProfiles = focusProfiles
         self.activeProfileID = activeProfileID
         self.dockIconSize = max(32, min(dockIconSize, 68))
         self.dockIconSpacing = max(0, min(round(dockIconSpacing), 16))
         self.dockSurfaceTint = dockSurfaceTint
+        self.dockCustomHex = DockRGBColor.normalizedHex(dockCustomHex)
         self.dockBackgroundOpacity = max(0.05, min(dockBackgroundOpacity, 1.0))
         self.popoverSurfaceTint = popoverSurfaceTint
+        self.popoverCustomHex = DockRGBColor.normalizedHex(popoverCustomHex)
         self.popoverBackgroundOpacity = max(0.15, min(popoverBackgroundOpacity, 1.0))
+        self.studioThemeMode = studioThemeMode
         self.pollIntervalSeconds = max(0.8, min(pollIntervalSeconds, 10.0))
         self.language = language
         self.folders = folders
@@ -493,6 +521,8 @@ struct DockNestAppConfig: Codable, Equatable {
         self.enableWindowPreview = (try? c.decode(Bool.self, forKey: .enableWindowPreview)) ?? false
         self.jumpUnreadHotKey = (try? c.decode(GlobalHotKeyShortcut.self, forKey: .jumpUnreadHotKey)) ?? .defaultJumpUnread
         self.toggleFolderHotKey = (try? c.decode(GlobalHotKeyShortcut.self, forKey: .toggleFolderHotKey)) ?? .defaultToggleFolder
+        self.toggleStudioHotKey = (try? c.decode(GlobalHotKeyShortcut.self, forKey: .toggleStudioHotKey)) ?? .defaultToggleStudio
+        self.showMenuBarIcon = (try? c.decode(Bool.self, forKey: .showMenuBarIcon)) ?? true
 
         if c.contains(.focusProfiles), (try? c.decodeNil(forKey: .focusProfiles)) != true {
             var arr = try c.nestedUnkeyedContainer(forKey: .focusProfiles)
@@ -523,14 +553,18 @@ struct DockNestAppConfig: Codable, Equatable {
         self.dockIconSpacing = max(0, min(round(rawSpacing), 16))
 
         self.dockSurfaceTint = (try? c.decode(DockSurfaceTint.self, forKey: .dockSurfaceTint)) ?? .darkSmoke
+        self.dockCustomHex = DockRGBColor.normalizedHex(try? c.decodeIfPresent(String.self, forKey: .dockCustomHex))
 
         let rawOpacity = (try? c.decode(Double.self, forKey: .dockBackgroundOpacity)) ?? 0.58
         self.dockBackgroundOpacity = max(0.05, min(rawOpacity, 1.0))
 
         self.popoverSurfaceTint = (try? c.decode(PopoverSurfaceTint.self, forKey: .popoverSurfaceTint)) ?? .followSystem
+        self.popoverCustomHex = DockRGBColor.normalizedHex(try? c.decodeIfPresent(String.self, forKey: .popoverCustomHex))
 
         let rawPopOpacity = (try? c.decode(Double.self, forKey: .popoverBackgroundOpacity)) ?? 0.88
         self.popoverBackgroundOpacity = max(0.15, min(rawPopOpacity, 1.0))
+
+        self.studioThemeMode = (try? c.decode(StudioThemeMode.self, forKey: .studioThemeMode)) ?? .followSystem
 
         let rawPoll = (try? c.decode(Double.self, forKey: .pollIntervalSeconds)) ?? 1.5
         self.pollIntervalSeconds = max(0.8, min(rawPoll, 10.0))
@@ -682,6 +716,9 @@ enum ConfigStorage {
         if let disp = raw["dockDisplayMode"] as? String, DockDisplayMode(rawValue: disp) == nil {
             return true
         }
+        if let themeMode = raw["studioThemeMode"] as? String, StudioThemeMode(rawValue: themeMode) == nil {
+            return true
+        }
         if let folders = raw["folders"] as? [[String: Any]] {
             for f in folders {
                 if let style = f["coverStyle"] as? String, FolderCoverStyle(rawValue: style) == nil {
@@ -820,6 +857,7 @@ enum SharedPaths {
 enum SharedNotifications {
     static let configChanged = Notification.Name("dev.docknest.configChanged")
     static let openStudio = Notification.Name("dev.docknest.openStudio")
+    static let reopenStudio = Notification.Name("dev.docknest.app.reopenStudio")
     static let requestPermission = Notification.Name("dev.docknest.requestPermission")
     static let badgesUpdated = Notification.Name("dev.docknest.badgesUpdated")
 }

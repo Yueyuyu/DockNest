@@ -1,17 +1,50 @@
 import AppKit
+import Carbon
 import Foundation
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var store: DockNestStore!
     private var dockController: CustomDockController!
     private var panelController: FolderPanelController!
     private var windowPreviewController: WindowPreviewPanelController!
     private var studioController: StudioWindowController!
     private var hotKeyManager: GlobalHotKeyManager!
+    private var statusItem: NSStatusItem?
     private var sigtermSource: DispatchSourceSignal?
+    private var reopenObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.docknest.app"
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter { $0.processIdentifier != myPID }
+
+        if !others.isEmpty {
+            if CommandLine.arguments.contains("--replace") {
+                for other in others {
+                    other.terminate()
+                }
+                let deadline = Date().addingTimeInterval(1.2)
+                while Date() < deadline && others.contains(where: { !$0.isTerminated }) {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                for other in others where !other.isTerminated {
+                    other.forceTerminate()
+                }
+            } else {
+                // Standard macOS single-instance UX: ask the running instance to surface Studio cleanly
+                // without force-killing it (which would disrupt active native Dock takeover).
+                DistributedNotificationCenter.default().postNotificationName(
+                    SharedNotifications.reopenStudio,
+                    object: bundleID,
+                    userInfo: nil,
+                    deliverImmediately: true
+                )
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         // Handle SIGTERM gracefully (e.g. `pkill -TERM -x DockNest` during upgrades) so native Dock is restored cleanly.
         signal(SIGTERM, SIG_IGN)
         let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -20,21 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         termSource.resume()
         self.sigtermSource = termSource
-
-        // Enforce strict single-instance: terminate any lingering older DockNest process and wait briefly
-        // for it to fully exit before initializing store/takeover state so two processes never race.
-        let myPID = ProcessInfo.processInfo.processIdentifier
-        let bundleID = Bundle.main.bundleIdentifier ?? "dev.docknest.app"
-        let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter { $0.processIdentifier != myPID }
-        for other in others {
-            other.forceTerminate()
-        }
-        if !others.isEmpty {
-            let deadline = Date().addingTimeInterval(0.6)
-            while Date() < deadline && others.contains(where: { !$0.isTerminated }) {
-                Thread.sleep(forTimeInterval: 0.02)
-            }
-        }
 
         // Always stay .accessory so DockNest never adds an extra icon to the native macOS Dock.
         NSApp.setActivationPolicy(.accessory)
@@ -126,6 +144,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        store.onStudioAppearanceChanged = { [weak self] in
+            self?.studioController.applyThemeAppearance()
+        }
+
+        store.onMenuBarStateChanged = { [weak self] in
+            self?.syncMenuBarItem()
+        }
+
+        // Listen for duplicate launch reopen notifications from Spotlight / Applications double-click
+        reopenObserver = DistributedNotificationCenter.default().addObserver(
+            forName: SharedNotifications.reopenStudio,
+            object: bundleID,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.studioController.showStudioOrOnboarding()
+            }
+        }
+
         // Register official Carbon global hotkeys (zero extra permissions required)
         hotKeyManager = GlobalHotKeyManager()
         hotKeyManager.onJumpToUnread = { [weak self] in
@@ -141,17 +178,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 dockTopY: self.dockController.dockTopScreenY
             )
         }
+        hotKeyManager.onToggleStudio = { [weak self] in
+            self?.studioController.toggleStudio()
+        }
         hotKeyManager.apply(
             jumpUnread: store.config.jumpUnreadHotKey,
-            toggleFolder: store.config.toggleFolderHotKey
+            toggleFolder: store.config.toggleFolderHotKey,
+            toggleStudio: store.config.toggleStudioHotKey
         )
         store.onHotKeysChanged = { [weak self] in
             guard let self else { return }
             self.hotKeyManager.apply(
                 jumpUnread: self.store.config.jumpUnreadHotKey,
-                toggleFolder: self.store.config.toggleFolderHotKey
+                toggleFolder: self.store.config.toggleFolderHotKey,
+                toggleStudio: self.store.config.toggleStudioHotKey
             )
         }
+
+        // Configure optional top menu bar quick entry
+        syncMenuBarItem()
 
         // Show Liquid Glass Dock immediately (or seamlessly auto-resume bottom takeover after quit/reboot)
         if store.shouldAutoResumeTakeoverOnLaunch {
@@ -160,8 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dockController.show()
         }
 
+        // Separate Login Item silent startup from manual user launch (manual double-click opens Studio cleanly)
         let shouldStartSilently = CommandLine.arguments.contains("--background")
-            || (store.config.silentLaunchOnStartup && store.config.hasCompletedOnboarding)
+            || (wasLaunchedAsLoginItem() && store.config.silentLaunchOnStartup && store.config.hasCompletedOnboarding)
         if !shouldStartSilently {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                 self?.studioController.showStudioOrOnboarding()
@@ -170,19 +216,198 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        studioController.showStudioOrOnboarding()
+        studioController?.showStudioOrOnboarding()
         return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let observer = reopenObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            reopenObserver = nil
+        }
+        if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
         // Safety net: always restore user's native macOS Dock on quit
-        NativeDockTakeoverManager.restoreNativeDock()
+        if store != nil {
+            NativeDockTakeoverManager.restoreNativeDock()
+        }
+    }
+
+    private func wasLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else {
+            return false
+        }
+        guard event.eventID == AEEventID(kAEOpenApplication) else {
+            return false
+        }
+        guard let prop = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else {
+            return false
+        }
+        return prop.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
+    }
+
+    // MARK: - Optional Menu Bar Quick Entry
+
+    private func syncMenuBarItem() {
+        guard store != nil else { return }
+        if !store.config.showMenuBarIcon {
+            if let existing = statusItem {
+                NSStatusBar.system.removeStatusItem(existing)
+                statusItem = nil
+            }
+            return
+        }
+
+        let item: NSStatusItem
+        if let existing = statusItem {
+            item = existing
+        } else {
+            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            let menu = NSMenu()
+            menu.delegate = self
+            item.menu = menu
+            statusItem = item
+        }
+
+        if let button = item.button {
+            if button.image == nil {
+                let img = NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "DockNest")
+                img?.isTemplate = true
+                button.image = img
+                button.imagePosition = .imageLeading
+            }
+            let unread = store.totalVisibleUnreadCount
+            button.title = unread > 0 ? " \(unread > 99 ? "99+" : "\(unread)")" : ""
+            button.toolTip = store.l10n.appDisplayName
+        }
+    }
+
+    nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
+        MainActor.assumeIsolated {
+            rebuildStatusMenu(menu)
+        }
+    }
+
+    private func rebuildStatusMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let t = store.l10n
+
+        let openItem = NSMenuItem(
+            title: "\(t.menuOpenStudio)  (\(store.config.toggleStudioHotKey.displayString))",
+            action: #selector(menuActionOpenStudio),
+            keyEquivalent: ""
+        )
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let unread = store.totalVisibleUnreadCount
+        let jumpSuffix = unread > 0 ? " [\(unread > 99 ? "99+" : "\(unread)")]" : ""
+        let jumpItem = NSMenuItem(
+            title: "\(t.hotkeyJumpUnreadLabel)\(jumpSuffix)  (\(store.config.jumpUnreadHotKey.displayString))",
+            action: #selector(menuActionJumpUnread),
+            keyEquivalent: ""
+        )
+        jumpItem.target = self
+        menu.addItem(jumpItem)
+
+        let folderItem = NSMenuItem(
+            title: "\(t.hotkeyToggleFolderLabel)  (\(store.config.toggleFolderHotKey.displayString))",
+            action: #selector(menuActionTogglePrimaryFolder),
+            keyEquivalent: ""
+        )
+        folderItem.target = self
+        menu.addItem(folderItem)
+
+        menu.addItem(.separator())
+
+        let takeoverTitle = store.config.takeoverNativeDock ? t.restoreNativeDockBtn : t.enableTakeoverBtn
+        let takeoverItem = NSMenuItem(
+            title: takeoverTitle,
+            action: #selector(menuActionToggleTakeover),
+            keyEquivalent: ""
+        )
+        takeoverItem.target = self
+        menu.addItem(takeoverItem)
+
+        if !store.config.focusProfiles.isEmpty {
+            let profileParent = NSMenuItem(title: t.ctxSwitchProfile, action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+
+            let allItem = NSMenuItem(
+                title: t.focusProfileAll,
+                action: #selector(menuActionSelectProfile(_:)),
+                keyEquivalent: ""
+            )
+            allItem.target = self
+            allItem.representedObject = nil
+            allItem.state = store.config.activeProfileID == nil ? .on : .off
+            sub.addItem(allItem)
+            sub.addItem(.separator())
+
+            for profile in store.config.focusProfiles {
+                let pItem = NSMenuItem(
+                    title: profile.name,
+                    action: #selector(menuActionSelectProfile(_:)),
+                    keyEquivalent: ""
+                )
+                pItem.target = self
+                pItem.representedObject = profile.id
+                pItem.state = store.config.activeProfileID == profile.id ? .on : .off
+                sub.addItem(pItem)
+            }
+
+            profileParent.submenu = sub
+            menu.addItem(profileParent)
+        }
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(
+            title: t.quitDockNest,
+            action: #selector(menuActionQuit),
+            keyEquivalent: "q"
+        )
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    @objc private func menuActionOpenStudio() {
+        studioController.showStudioOrOnboarding()
+    }
+
+    @objc private func menuActionJumpUnread() {
+        store.jumpToLatestUnreadApp()
+    }
+
+    @objc private func menuActionTogglePrimaryFolder() {
+        guard let fid = store.primaryFolderIDForHotKey() else { return }
+        dockController.revealTemporarilyIfHidden()
+        windowPreviewController.hideImmediately()
+        panelController.toggle(
+            folderID: fid,
+            anchorX: dockController.dockCenterScreenX,
+            dockTopY: dockController.dockTopScreenY
+        )
+    }
+
+    @objc private func menuActionToggleTakeover() {
+        store.setTakeoverNativeDock(!store.config.takeoverNativeDock)
+    }
+
+    @objc private func menuActionSelectProfile(_ sender: NSMenuItem) {
+        store.setActiveProfile(sender.representedObject as? String)
+    }
+
+    @objc private func menuActionQuit() {
+        quitAndRestore()
     }
 
     private func quitAndRestore() {
-        dockController.hide()
-        panelController.hide()
-        windowPreviewController.hideImmediately()
+        dockController?.hide()
+        panelController?.hide()
+        windowPreviewController?.hideImmediately()
         NativeDockTakeoverManager.restoreNativeDock()
         NSApp.terminate(nil)
     }
