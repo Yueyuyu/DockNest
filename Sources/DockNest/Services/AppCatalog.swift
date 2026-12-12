@@ -4,11 +4,19 @@ import Foundation
 
 enum AppCatalog {
     /// Read the on-disk identifier, even if a different bundle was previously cached at this path.
-    static func matches(_ url: URL, bundleID: String) -> Bool {
+    static func matches(_ url: URL, bundleID: String, backgroundOnly: Bool = false) -> Bool {
         guard !bundleID.isEmpty, url.isFileURL, url.pathExtension.lowercased() == "app",
               !url.pathComponents.contains(".Trash"), !url.pathComponents.contains(".Trashes"),
               let info = CFBundleCopyInfoDictionaryForURL(url as CFURL) as? [String: Any] else { return false }
-        return info["CFBundleIdentifier"] as? String == bundleID
+        return info["CFBundleIdentifier"] as? String == bundleID &&
+               (!backgroundOnly || info["LSBackgroundOnly"] as? Bool == true)
+    }
+
+    /// Launch Services can finish after a short-lived background utility has already exited.
+    /// Only use the on-disk identity in that case, never to override a conflicting identifier.
+    static func confirmsLaunch(at target: URL, bundleID: String, reportedID: String?, terminated: Bool) -> Bool {
+        if let reportedID { return reportedID == bundleID }
+        return terminated && matches(target, bundleID: bundleID, backgroundOnly: true)
     }
 
     static func launchURL(bundleID: String, path: String, alternatives: () -> [URL]) -> URL? {

@@ -954,11 +954,12 @@ private func runAllChecks() {
         dock.simulateIncomingMessage(forFolderID: personal.id)
         assertTrue(!dock.isDemoMode, "empty folder must not start test badges")
         // Fake bundles exercise identity and relocation without starting a real application.
-        func fixture(_ name: String, _ bundleID: String) -> URL {
+        func fixture(_ name: String, _ bundleID: String, background: Bool = false) -> URL {
             let url = tempRoot.appendingPathComponent(name + ".app", isDirectory: true)
             let contents = url.appendingPathComponent("Contents")
             try! FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-            let info = ["CFBundleIdentifier": bundleID, "CFBundlePackageType": "APPL", "CFBundleName": name]
+            let info: [String: Any] = ["CFBundleIdentifier": bundleID, "CFBundlePackageType": "APPL",
+                                       "CFBundleName": name, "LSBackgroundOnly": background]
             try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
                 .write(to: contents.appendingPathComponent("Info.plist"))
             return url
@@ -968,6 +969,16 @@ private func runAllChecks() {
         assertEqual(AppCatalog.launchURL(bundleID: apps[0].id, path: otherApp.path) { [otherApp, movedApp] }, movedApp, "relocate by identity")
         assertTrue(AppCatalog.launchURL(bundleID: apps[0].id, path: otherApp.path) { [otherApp] } == nil, "reject unrelated replacement")
         assertEqual(AppCatalog.launchURL(bundleID: apps[0].id, path: movedApp.path) { fatalError("unnecessary lookup") }, movedApp, "prefer original")
+        let tool = fixture("Background", apps[0].id, background: true)
+        func confirmed(_ url: URL, _ id: String?, exited: Bool) -> Bool {
+            AppCatalog.confirmsLaunch(at: url, bundleID: apps[0].id, reportedID: id, terminated: exited)
+        }
+        assertTrue(confirmed(movedApp, apps[0].id, exited: false), "ordinary launch with a matching identifier")
+        assertTrue(confirmed(tool, nil, exited: true), "terminated background utility with a verified bundle")
+        assertTrue(!confirmed(movedApp, nil, exited: true) && !confirmed(tool, nil, exited: false) &&
+                   !confirmed(tool, "test.other", exited: true) &&
+                   !confirmed(fixture("Unrelated", "test.other", background: true), nil, exited: true),
+                   "never infer a missing or conflicting app identity outside a verified background launch")
         let missing = "test.missing." + UUID().uuidString
         let recents = WorkspaceState()
         dock.activateApp(bundleIdentifier: missing, appPath: otherApp.path) { recents.remember(missing) }

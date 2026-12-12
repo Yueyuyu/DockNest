@@ -827,7 +827,10 @@ final class DockNestStore: ObservableObject {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = activates
         let finished: @Sendable (NSRunningApplication?, Error?) -> Void = { [weak self] app, error in
-            let succeeded = error == nil && app?.bundleIdentifier == bundleID
+            let succeeded = error == nil && app.map {
+                AppCatalog.confirmsLaunch(at: target, bundleID: bundleID, reportedID: $0.bundleIdentifier,
+                                          terminated: $0.isTerminated)
+            } == true
             Task { @MainActor in
                 guard let self else { return }
                 guard succeeded else {
