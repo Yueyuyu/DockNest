@@ -207,7 +207,7 @@ private func runAllChecks() {
         assertTrue(cfController.restoreNativeDockSync(), "CFPreferences restoreNativeDockSync should succeed")
         assertTrue(cfBackend.read(key: "autohide") == .missing, "CFPreferences restore must delete originally absent autohide key")
         assertTrue(cfBackend.read(key: "autohide-delay") == .value("0.1234"), "CFPreferences restore must preserve exact 0.1234 delay")
-        print("PASS [1/12]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
+        print("PASS [1/14]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
     }
 
     // ---------------------------------------------------------
@@ -282,7 +282,7 @@ private func runAllChecks() {
         )
         assertTrue(FileManager.default.fileExists(atPath: missingURL.path), "missing config file should initialize on disk")
         assertTrue(store3.config.folders.count == 1, "missing config seeds suggested folder")
-        print("PASS [2/12]: Config resilient decoding, missing-only init & corrupted file protection")
+        print("PASS [2/14]: Config resilient decoding, missing-only init & corrupted file protection")
     }
 
     // ---------------------------------------------------------
@@ -330,7 +330,7 @@ private func runAllChecks() {
         )
         freshStore.completeOnboarding(initialFolders: [FolderGroupConfig.makeDefault(name: "我的通讯")])
         assertTrue(freshStore.config.folders.count == 1 && freshStore.config.folders[0].name == "我的通讯", "fresh untouched seed should cleanly become wizard folder")
-        print("PASS [3/12]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
+        print("PASS [3/14]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
     }
 
     // ---------------------------------------------------------
@@ -452,7 +452,7 @@ private func runAllChecks() {
         relaunchStore.config.hasCompletedOnboarding = false
         relaunchStore.config.preferTakeoverOnLaunch = true
         assertTrue(!relaunchStore.shouldAutoResumeTakeoverOnLaunch, "incomplete onboarding must never auto-resume takeover")
-        print("PASS [4/12]: Badge failure retention, zero false bounce, background polling, anti-overlap & auto-resume sync")
+        print("PASS [4/14]: Badge failure retention, zero false bounce, background polling, anti-overlap & auto-resume sync")
     }
 
     // ---------------------------------------------------------
@@ -514,7 +514,7 @@ private func runAllChecks() {
             assertTrue(docHeight > clipHeight, "18-app document height (\(docHeight)) should exceed viewport (\(clipHeight)) for vertical scrolling")
         }
         window.close()
-        print("PASS [5/12]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
+        print("PASS [5/14]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
     }
 
     // ---------------------------------------------------------
@@ -556,7 +556,7 @@ private func runAllChecks() {
         let ids = Set(fixtureApps.map { $0.bundleIdentifier })
         assertTrue(ids.contains("com.verify.outer"), "must discover app inside subdirectory")
         assertTrue(!ids.contains("com.verify.inner"), "must NOT descend inside .app package to discover nested helper apps")
-        print("PASS [6/12]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
+        print("PASS [6/14]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
     }
 
     // ---------------------------------------------------------
@@ -584,7 +584,7 @@ private func runAllChecks() {
             CustomDockController.shouldCaptureMouse(point: NSPoint(x: 600, y: 110), capsuleScreenRect: capsule, isDragging: true),
             "active drag gesture must keep capturing mouse even above capsule"
         )
-        print("PASS [7/12]: CustomDockController click-through outside visible glass capsule verified")
+        print("PASS [7/14]: CustomDockController click-through outside visible glass capsule verified")
     }
 
     // ---------------------------------------------------------
@@ -643,7 +643,7 @@ private func runAllChecks() {
 
         store.setActiveProfile(nil)
         assertEqual(store.visibleFolders.count, 2, "switching back to All restores both folders")
-        print("PASS [8/12]: Focus Profiles hide folders without leaking apps & respect per-profile mute")
+        print("PASS [8/14]: Focus Profiles hide folders without leaking apps & respect per-profile mute")
     }
 
     // ---------------------------------------------------------
@@ -692,7 +692,7 @@ private func runAllChecks() {
         // If App2 is already frontmost -> cycles cleanly to App1!
         assertEqual(store.nextUnreadAppToActivate(frontmostBundleID: "com.test.app2")?.bundleIdentifier, "com.test.app1", "when top unread app is frontmost, hotkey must cycle to next unread app")
         assertEqual(store.primaryFolderIDForHotKey(), folderA.id, "primary folder hotkey should resolve folder with unread")
-        print("PASS [9/12]: Global hotkey unread recency tracking & multi-app cycling verified")
+        print("PASS [9/14]: Global hotkey unread recency tracking & multi-app cycling verified")
     }
 
     // ---------------------------------------------------------
@@ -733,7 +733,7 @@ private func runAllChecks() {
         // Pop an app back out to main Dock
         store.moveAppOutToMainDock(bundleIdentifier: "com.apple.mail", fromFolderID: merged.id)
         assertEqual(store.config.folders[0].apps.count, 2, "pop-out removes app from folder")
-        print("PASS [10/12]: iOS-style app-to-app merge, app-to-folder drop & pop-out back to Dock verified")
+        print("PASS [10/14]: iOS-style app-to-app merge, app-to-folder drop & pop-out back to Dock verified")
     }
 
     // ---------------------------------------------------------
@@ -763,7 +763,7 @@ private func runAllChecks() {
         assertTrue(CustomDockController.isFullscreenWindowMatch(axFullScreen: nil, windowRect: notchedScreen, targetScreenCGFrame: notchedScreen), "borderless full-frame video/game spanning full display must match fallback")
         let otherScreenWindow = CGRect(x: 1512, y: 0, width: 2560, height: 1440)
         assertTrue(!CustomDockController.isFullscreenWindowMatch(axFullScreen: true, windowRect: otherScreenWindow, targetScreenCGFrame: notchedScreen), "fullscreen window on secondary display must NOT hide Dock on primary display")
-        print("PASS [11/12]: Multi-display selection & fullscreen/auto-hide state machine verified")
+        print("PASS [11/14]: Multi-display selection & fullscreen/auto-hide state machine verified")
     }
 
     // ---------------------------------------------------------
@@ -828,7 +828,7 @@ private func runAllChecks() {
         assertEqual(info.version, "0.5.1", "parsed version strips v prefix")
         assertEqual(info.dmgAssetName, "DockNest-0.5.1-universal.dmg", "must prefer universal DMG over single-arch DMG")
         assertEqual(info.expectedSHA256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "must extract matching SHA-256 checksum")
-        print("PASS [12/13]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
+        print("PASS [12/14]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
     }
 
     // ---------------------------------------------------------
@@ -914,7 +914,91 @@ private func runAllChecks() {
         store.resetAppearanceDefaults()
         assertTrue(store.config.dockCustomHex == nil && store.config.popoverCustomHex == nil && store.config.studioThemeMode == .followSystem, "resetAppearanceDefaults clears custom hexes and restores followSystem Studio theme")
 
-        print("PASS [13/13]: 4-layer adaptive color engine, Hue-Collision Guard, 4-way Studio theme & entry closure config verified")
+        print("PASS [13/14]: 4-layer adaptive color engine, Hue-Collision Guard, 4-way Studio theme & entry closure config verified")
+    }
+
+    do {
+        let url = tempRoot.appendingPathComponent("workspace.json")
+        let apps = (1...4).map { StoredAppEntry(bundleIdentifier: "test.\($0)", name: "App \($0)", appPath: "/System/Applications/Notes.app") }
+        let daily = FolderGroupConfig.makeDefault(name: "日常", apps: apps)
+        let work = FolderGroupConfig.makeDefault(name: "工作", apps: [apps[0]])
+        let personal = FolderGroupConfig.makeDefault(name: "个人")
+        var config = DockNestAppConfig.empty
+        config.hasCompletedOnboarding = true
+        config.folders = [daily, work, personal]
+        config.dockItemOrder = config.folders.map { "folder:" + $0.id }
+        try! JSONEncoder().encode(config).write(to: url)
+        func load() -> DockNestStore {
+            DockNestStore(configFileURL: url, autoStartPolling: false, trustChecker: { true },
+                          badgeReader: { .success(.empty) }, pinnedPathsReader: { [] }, runningAppsProvider: { [] }, nativeAutohideReader: { false })
+        }
+        let dock = load()
+        func unread(_ count: Int) {
+            let labels = Dictionary(uniqueKeysWithValues: apps.prefix(count).map { ($0.id, "1") })
+            dock.applyPollResult(trusted: true, badgeResult: .success(DockBadgeSnapshot(byBundleID: labels, byTitle: [:])), nativePinnedPaths: [], runningApps: [])
+        }
+        for count in 0...4 {
+            unread(count)
+            let order = dock.orderedUnreadApps().map(\.id)
+            assertEqual(order.count, count, "deduplicated unread count")
+            if count == 0 { assertTrue(dock.nextUnreadAppToActivate() == nil, "empty unread") }
+            for i in order.indices {
+                assertEqual(dock.nextUnreadAppToActivate(frontmostBundleID: order[i])?.id, order[(i + 1) % count], "round robin")
+            }
+        }
+        dock.toggleFolderBounceMute(folderID: daily.id)
+        unread(3)
+        assertEqual(dock.orderedUnreadApps().count, 3, "badge motion is independent from keyboard access")
+        let scene = dock.createFocusProfile(name: "Quiet", hiddenFolderIDs: [work.id])
+        dock.setActiveProfile(scene.id)
+        dock.toggleUnreadParticipation(daily.id)
+        assertTrue(dock.orderedUnreadApps().isEmpty, "hidden and opted-out folders stay excluded")
+        dock.toggleUnreadParticipation(daily.id)
+        dock.commitDockOrder()
+        assertEqual(dock.config.dockItemOrder, config.dockItemOrder, "click never drops hidden positions")
+        dock.moveDockMainEntryInMemory(from: 1, to: 0)
+        dock.commitDockOrder()
+        let reversed = Array(config.dockItemOrder.reversed())
+        assertEqual(load().config.dockItemOrder, reversed, "hidden position survives restart")
+        dock.saveScene(named: "Snapshot")
+        let snapshot = dock.activeProfile!
+        dock.moveDockMainEntryInMemory(from: 1, to: 0)
+        dock.commitDockOrder()
+        assertEqual(dock.config.dockItemOrder, reversed, "scene has an independent order")
+        assertEqual(dock.entries(for: snapshot).map(\.title), ["日常", "个人"], "preview honors hidden rules")
+        dock.undoLayout()
+        assertEqual(dock.entries(for: snapshot).map(\.title), ["个人", "日常"], "undo scene reorder")
+        let beforeDeletion = dock.config.folders
+        dock.deleteFolder(id: daily.id)
+        dock.undoLayout()
+        assertEqual(dock.config.folders, beforeDeletion, "undo restores exact pre-delete settings")
+        let start = dock.config.folders.count
+        _ = dock.createFolderMergingApps(first: apps[1], second: apps[2])
+        dock.undoLayout()
+        assertEqual(dock.config.folders.count, start, "undo merge")
+        dock.assignScreen(42, profile: snapshot.id)
+        assertEqual(load().config.workspace.screenProfiles["42"], snapshot.id, "display binding")
+        dock.undoLayout()
+        assertTrue(dock.config.workspace.screenProfiles.isEmpty, "undo screen binding")
+        let tools = WorkspaceState()
+        let stub = tempRoot.appendingPathComponent("document.txt")
+        tools.addFiles([stub, stub])
+        assertEqual(tools.files, [stub.standardizedFileURL], "shelf deduplicates file URLs")
+        assertTrue(!FileManager.default.fileExists(atPath: stub.path), "shelf does not write to disk")
+        let wide = DockCapacity(screen: 1280, desired: 48, gap: 10, main: 34, running: 0)
+        assertTrue(wide.width <= 1252 && wide.spacing < 10 && !wide.overflow, "dense screen compresses spacing first")
+        let tight = DockCapacity(screen: 1024, desired: 48, gap: 16, main: 54, running: 8)
+        assertTrue(tight.overflow && tight.width <= 996 && tight.mainCount < 54, "reserve a More menu")
+        let rect = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let moved = rect.offsetBy(dx: 12, dy: 0)
+        let matches = [("README", moved), ("README", rect)]
+        assertEqual(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: matches), 1, "same-title geometry")
+        assertTrue(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: matches + [("README", rect)]) == nil, "ambiguous identity")
+        assertTrue(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: [("README", moved)]) == nil, "moved or stale target")
+        assertEqual(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: [("README", rect.offsetBy(dx: -2, dy: 2))]), 0, "inclusive frame tolerance")
+        assertTrue(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: [("README", rect.offsetBy(dx: 2.1, dy: 0))]) == nil, "outside frame tolerance")
+        assertTrue(WindowPreviewService.uniqueIndex(title: "", bounds: rect, windows: [("", rect)]) == nil, "unnamed window is unsafe")
+        print("PASS [14/14]: workspace, screen assignments, unread, undo, shelf, overflow and window identity")
     }
 
     print("ALL REGRESSION CHECKS PASSED!")
