@@ -267,7 +267,7 @@ struct LiquidTogglePill: View {
 
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(isOn ? (isDark ? .white : Color(red: 0.08, green: 0.11, blue: 0.18)) : .secondary)
+                    .foregroundColor(isOn ? .primary : .primary.opacity(0.78))
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -287,6 +287,7 @@ struct LiquidTogglePill: View {
             )
         }
         .buttonStyle(.liquidPlain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -306,7 +307,7 @@ struct LiquidSizeStepper: View {
         HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.secondary)
+                .foregroundColor(.primary.opacity(0.78))
                 .lineLimit(1)
                 .fixedSize()
 

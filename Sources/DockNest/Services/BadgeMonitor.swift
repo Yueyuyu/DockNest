@@ -1554,9 +1554,9 @@ final class DockNestStore: ObservableObject {
     }
 
     func simulateIncomingMessage(forFolderID folderID: String? = nil) {
-        isDemoMode = true
         let targetFolder = folderID.flatMap { id in config.folders.first(where: { $0.id == id }) } ?? activeFolder
         guard let folder = targetFolder, let chosen = folder.apps.randomElement() else { return }
+        isDemoMode = true
         demoCounts[chosen.bundleIdentifier, default: 0] += Int.random(in: 1...3)
         rebuildDerivedStateSync()
     }

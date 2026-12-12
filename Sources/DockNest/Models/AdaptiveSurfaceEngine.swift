@@ -8,9 +8,10 @@ struct DockRGBColor: Equatable, Hashable, Sendable {
     let green: Double
     let blue: Double
 
+    static let black = DockRGBColor(red: 0, green: 0, blue: 0)
     static let white = DockRGBColor(red: 1, green: 1, blue: 1)
     static let darkInk = DockRGBColor(red: 17.0 / 255.0, green: 24.0 / 255.0, blue: 39.0 / 255.0)
-    static let defaultBadgeRed = DockRGBColor(red: 1.0, green: 0.23, blue: 0.19)
+    static let defaultBadgeRed = DockRGBColor(red: 0.82, green: 0.13, blue: 0.17)
     static let defaultDarkSmoke = DockRGBColor(red: 0.09, green: 0.12, blue: 0.18)
 
     init(red: Double, green: Double, blue: Double) {
@@ -76,9 +77,9 @@ struct DockRGBColor: Equatable, Hashable, Sendable {
         return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
 
-    /// Polarity crossover at L >= 0.22 (handles vivid warm/orange/red surfaces cleanly).
+    /// Use the more legible foreground even on mid-gray surfaces.
     var isLightSurface: Bool {
-        relativeLuminance >= 0.22
+        contrast(with: .black) >= contrast(with: .white)
     }
 
     func contrast(with other: DockRGBColor) -> Double {
@@ -167,7 +168,8 @@ struct DockRGBColor: Equatable, Hashable, Sendable {
         let primary = search(darker: preferDarker)
         if bg.contrast(with: primary) >= minContrast { return primary }
         let alt = search(darker: !preferDarker)
-        return bg.contrast(with: primary) >= bg.contrast(with: alt) ? primary : alt
+        if bg.contrast(with: alt) >= minContrast { return alt }
+        return bg.isLightSurface ? .black : .white
     }
 }
 
@@ -199,14 +201,18 @@ struct AdaptiveSurfacePalette: Equatable, Sendable {
         let light = baseSurface.isLightSurface
         self.isLight = light
 
-        let targetInk = light ? DockRGBColor.darkInk : DockRGBColor.white
+        let targetInk: DockRGBColor = light ? (baseSurface.contrast(with: .darkInk) >= 4.5 ? .darkInk : .black) : .white
+        func readable(_ weight: Double) -> DockRGBColor {
+            let mixed = baseSurface.mixed(with: targetInk, weight: weight)
+            return baseSurface.contrast(with: mixed) >= 4.5 ? mixed : targetInk
+        }
         self.inkPrimary = targetInk
-        self.inkSecondary = baseSurface.mixed(with: targetInk, weight: light ? 0.72 : 0.74)
-        self.inkMuted = baseSurface.mixed(with: targetInk, weight: light ? 0.54 : 0.56)
+        self.inkSecondary = readable(light ? 0.76 : 0.78)
+        self.inkMuted = readable(light ? 0.64 : 0.62)
         self.runningDot = light ? baseSurface.mixed(with: .darkInk, weight: 0.76) : baseSurface.mixed(with: .white, weight: 0.88)
         self.divider = baseSurface.mixed(with: targetInk, weight: light ? 0.22 : 0.28)
 
-        // Hue-Collision Guard for Unread Red Badge (#FF3B30)
+        // Keep the unread badge legible on similarly colored backgrounds.
         let bgHSL = baseSurface.hsl
         let redBase = DockRGBColor.defaultBadgeRed
         let redHSL = redBase.hsl
@@ -227,7 +233,7 @@ struct AdaptiveSurfacePalette: Equatable, Sendable {
                 : DockRGBColor(red: 0.99, green: 0.88, blue: 0.28)  // high-contrast luminous amber
             let resolved = DockRGBColor.solveContrast(on: baseSurface, base: fallback, minContrast: 4.5, preferDarker: light)
             self.badgeFill = resolved
-            self.badgeText = resolved.contrast(with: .white) >= resolved.contrast(with: .darkInk) ? .white : .darkInk
+            self.badgeText = resolved.isLightSurface ? .black : .white
             self.badgeHalo = resolved.isLightSurface ? .darkInk : .white
             self.badgeCollisionShifted = true
         } else {

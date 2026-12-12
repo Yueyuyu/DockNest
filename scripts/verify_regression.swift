@@ -835,7 +835,21 @@ private func runAllChecks() {
     // 13. 4-Layer Adaptive Color Engine, Hue-Collision Guard, 4-Way Studio Theme & Entry Closure Config
     // ---------------------------------------------------------
     do {
-        // Light/Dark polarity crossover at L >= 0.22
+        // Rendered material depends on wallpaper. Test the source palette before compositing.
+        for level in 0...255 {
+            let v = Double(level) / 255
+            let surface = DockRGBColor(red: v, green: v, blue: v)
+            let palette = AdaptiveSurfacePalette(baseSurface: surface)
+            for ink in [palette.inkPrimary, palette.inkSecondary, palette.inkMuted] {
+                assertTrue(surface.contrast(with: ink) >= 4.5, "gray \(level) label contrast")
+            }
+            assertTrue(palette.badgeFill.contrast(with: palette.badgeText) >= 4.5, "badge text contrast")
+        }
+        for language in [AppLanguage.zh, .en, .ja, .ko] {
+            let t = L10n(language)
+            assertEqual(Set(FolderGlassTheme.allCases.map(t.glassTheme)).count, 6, "distinct swatch names")
+            assertTrue(!t.coverColor.isEmpty && t.reorderHint != t.coverHint, "cover guidance")
+        }
         let whitePal = AdaptiveSurfacePalette(baseSurface: DockRGBColor(hex: "#F6F8FC")!)
         assertTrue(whitePal.isLight, "light frost surface must resolve as light")
         assertTrue(whitePal.baseSurface.contrast(with: whitePal.inkPrimary) >= 12.0, "dark ink on light frost must have high WCAG contrast")
@@ -906,6 +920,10 @@ private func runAllChecks() {
         )
         store.setDockCustomHex("#E63329")
         assertTrue(store.dockAdaptivePalette.badgeCollisionShifted, "store dockAdaptivePalette must activate collision guard for red custom hex")
+        for alpha in [0.05, 0.10, 0.45, 1.0] {
+            store.setDockBackgroundOpacity(alpha)
+            assertEqual(store.config.dockBackgroundOpacity, alpha, "dock opacity preserved")
+        }
         store.setStudioThemeMode(.followDock)
         assertEqual(store.config.studioThemeMode, .followDock, "store updates studioThemeMode")
         store.setDockSurfaceTint(.frost)
@@ -933,6 +951,8 @@ private func runAllChecks() {
                           badgeReader: { .success(.empty) }, pinnedPathsReader: { [] }, runningAppsProvider: { [] }, nativeAutohideReader: { false })
         }
         let dock = load()
+        dock.simulateIncomingMessage(forFolderID: personal.id)
+        assertTrue(!dock.isDemoMode, "empty folder must not start test badges")
         // Fake bundles exercise identity and relocation without starting a real application.
         func fixture(_ name: String, _ bundleID: String) -> URL {
             let url = tempRoot.appendingPathComponent(name + ".app", isDirectory: true)

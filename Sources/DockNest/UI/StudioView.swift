@@ -58,6 +58,12 @@ struct StudioView: View {
     var onQuitDockNest: () -> Void
     var onFactoryResetDone: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var detailInk: Color { Color.primary.opacity(0.78) }
+    private var actionInk: Color {
+        colorScheme == .dark ? Color(red: 0.66, green: 0.83, blue: 1) : Color(red: 0.03, green: 0.29, blue: 0.62)
+    }
+
     private var studioPalette: AdaptiveStudioPalette {
         let sysDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return store.studioAdaptivePalette(systemIsDark: sysDark)
@@ -160,6 +166,7 @@ struct StudioView: View {
                     .transition(.opacity)
             }
         }
+        .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .preferredColorScheme(studioPal.mode == .followSystem ? nil : (studioPal.isDark ? .dark : .light))
     }
 
@@ -198,7 +205,7 @@ struct StudioView: View {
                                         .foregroundColor(.white)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
-                                        .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                                        .background(Capsule().fill(DockRGBColor.defaultBadgeRed.swiftUIColor))
                                 }
                             }
                         }
@@ -383,7 +390,7 @@ struct StudioView: View {
                                 .fill(selected ? Color.white.opacity(0.92) : Color.clear)
                                 .shadow(color: selected ? Color.black.opacity(0.08) : Color.clear, radius: 3, y: 1)
                         )
-                        .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                        .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                     }
                     .buttonStyle(.liquidPlain)
                 }
@@ -453,7 +460,7 @@ struct StudioView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(Capsule().fill(selected ? Color.white.opacity(0.92) : Color.clear))
-                                .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                                .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                         }
                         .buttonStyle(.liquidPlain)
                     }
@@ -493,9 +500,9 @@ struct StudioView: View {
                             HStack(spacing: 8) {
                                 Circle()
                                     .fill(Color(tint.baseColor))
-                                    .frame(width: 16, height: 16)
+                                    .frame(width: 19, height: 19)
                                     .overlay(
-                                        Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2)
+                                        Circle().strokeBorder(Color.primary.opacity(0.48), lineWidth: 1)
                                     )
                                 Text(t.dockTintName(tint))
                                     .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
@@ -520,6 +527,8 @@ struct StudioView: View {
                             .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
                         }
                         .buttonStyle(.liquidPlain)
+                        .accessibilityLabel(t.dockTintName(tint))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
 
@@ -528,19 +537,20 @@ struct StudioView: View {
                 // Custom Color + Opacity + Size on one compact row
                 HStack(spacing: 10) {
                     HStack(spacing: 7) {
-                        ColorPicker("", selection: dockColorBinding, supportsOpacity: false)
+                        ColorPicker(t.customColorLabel, selection: dockColorBinding, supportsOpacity: false)
                             .labelsHidden()
+                            .accessibilityValue(dockPalette.baseSurface.hexString)
                             .frame(width: 44, height: 22)
 
-                        Text(t.customColorLabel)
+                        Text(t.customColorLabel + (store.config.dockCustomHex == nil ? "" : " ✓"))
                             .font(.system(size: 11.5, weight: store.config.dockCustomHex != nil ? .semibold : .medium))
-                            .foregroundColor(store.config.dockCustomHex != nil ? .primary : .secondary)
+                            .foregroundColor(store.config.dockCustomHex != nil ? .primary : detailInk)
                             .lineLimit(1)
                             .fixedSize()
 
                         Text(dockPalette.baseSurface.hexString)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(detailInk)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Color.primary.opacity(0.07)))
@@ -585,7 +595,7 @@ struct StudioView: View {
                 HStack(spacing: 10) {
                     Text(t.iconSpacingLabel)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(detailInk)
                         .lineLimit(1)
                         .fixedSize()
 
@@ -618,7 +628,7 @@ struct StudioView: View {
                                 : Color.primary.opacity(0.06)
                         )
                     )
-                    .foregroundColor(abs(store.config.dockIconSpacing) < 0.5 ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                    .foregroundColor(abs(store.config.dockIconSpacing) < 0.5 ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                 }
             }
             .padding(.horizontal, 15)
@@ -678,13 +688,13 @@ struct StudioView: View {
                                                 endPoint: .bottomTrailing
                                             )
                                         )
-                                        .frame(width: 16, height: 16)
-                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2))
+                                        .frame(width: 19, height: 19)
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.48), lineWidth: 1))
                                 } else {
                                     Circle()
                                         .fill(Color(tint.resolvedBaseColor(systemIsDark: false)))
-                                        .frame(width: 16, height: 16)
-                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2))
+                                        .frame(width: 19, height: 19)
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.48), lineWidth: 1))
                                 }
 
                                 Text(t.popoverTintName(tint))
@@ -710,6 +720,8 @@ struct StudioView: View {
                             .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .primary)
                         }
                         .buttonStyle(.liquidPlain)
+                        .accessibilityLabel(t.popoverTintName(tint))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
 
@@ -717,19 +729,20 @@ struct StudioView: View {
 
                 HStack(spacing: 8) {
                     HStack(spacing: 7) {
-                        ColorPicker("", selection: popoverColorBinding, supportsOpacity: false)
+                        ColorPicker(t.customColorLabel, selection: popoverColorBinding, supportsOpacity: false)
                             .labelsHidden()
+                            .accessibilityValue(popoverPalette.baseSurface.hexString)
                             .frame(width: 44, height: 22)
 
-                        Text(t.customColorLabel)
+                        Text(t.customColorLabel + (store.config.popoverCustomHex == nil ? "" : " ✓"))
                             .font(.system(size: 11.5, weight: store.config.popoverCustomHex != nil ? .semibold : .medium))
-                            .foregroundColor(store.config.popoverCustomHex != nil ? .primary : .secondary)
+                            .foregroundColor(store.config.popoverCustomHex != nil ? .primary : detailInk)
                             .lineLimit(1)
                             .fixedSize()
 
                         Text(popoverPalette.baseSurface.hexString)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(detailInk)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(Capsule().fill(Color.primary.opacity(0.07)))
@@ -772,7 +785,7 @@ struct StudioView: View {
                             .background(
                                 Capsule().fill(active ? Color.white.opacity(0.88) : Color.primary.opacity(0.06))
                             )
-                            .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                            .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                         }
                     }
                 }
@@ -790,7 +803,7 @@ struct StudioView: View {
         HStack(spacing: 5) {
             Text(palette.isLight ? t.adaptiveLightInkTag : t.adaptiveDarkInkTag)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(.secondary)
+                .foregroundColor(detailInk)
                 .padding(.horizontal, 7.5)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
@@ -1081,7 +1094,7 @@ struct StudioView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(Capsule().fill(selected ? Color.white.opacity(0.90) : Color.clear))
-                                    .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                                    .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                             }
                             .buttonStyle(.liquidPlain)
                         }
@@ -1122,7 +1135,7 @@ struct StudioView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .background(Capsule().fill(selected ? Color.white.opacity(0.90) : Color.clear))
-                                    .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                                    .foregroundColor(selected ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                             }
                             .buttonStyle(.liquidPlain)
                         }
@@ -1657,6 +1670,8 @@ struct StudioView: View {
                 Image(nsImage: DockTileRenderer.renderFolderIcon(folder: folder, apps: Array(apps.prefix(4))))
                     .resizable()
                     .frame(width: 68, height: 68)
+                    .contentTransition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: folder.glassTheme)
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 5)
 
                 if let badge = store.dockBadgeSummary(for: folder.id) {
@@ -1665,7 +1680,7 @@ struct StudioView: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 20, minHeight: 20)
-                        .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                        .background(Capsule().fill(DockRGBColor.defaultBadgeRed.swiftUIColor))
                         .shadow(color: .red.opacity(0.4), radius: 4, y: 2)
                         .offset(x: 4, y: -4)
                 }
@@ -1676,7 +1691,7 @@ struct StudioView: View {
                     TextField(t.folderNamePlaceholder, text: binding(for: folder, keyPath: \.name))
                         .textFieldStyle(.plain)
                         .font(.system(size: 18, weight: .bold))
-                        .frame(width: 136)
+                        .frame(minWidth: 90, maxWidth: 158)
 
                     HStack(spacing: 2) {
                         ForEach(FolderCoverStyle.allCases) { style in
@@ -1693,171 +1708,105 @@ struct StudioView: View {
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
                                     .background(Capsule().fill(active ? Color.white.opacity(0.88) : Color.clear))
-                                    .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                                    .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                             }
                             .buttonStyle(.liquidPlain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
                     .padding(2.5)
                     .background(Capsule().fill(Color.primary.opacity(0.07)))
                     .fixedSize()
-                }
-
-                // Single fixed-height row: theme dots + inline symbol picker (0pt height shift on style toggle)
-                HStack(spacing: 7) {
-                    ForEach(FolderGlassTheme.allCases) { theme in
-                        let colors = theme.gradientColors
-                        let tipKey = "theme:\(theme.rawValue)"
-                        Button {
-                            var updated = folder
-                            updated.glassTheme = theme
-                            store.updateFolder(updated)
-                        } label: {
-                            Circle()
-                                .fill(LinearGradient(colors: [Color(colors.top), Color(colors.bottom)], startPoint: .top, endPoint: .bottom))
-                                .frame(width: 18, height: 18)
-                                .overlay(
-                                    Circle().strokeBorder(
-                                        folder.glassTheme == theme ? Color.accentColor : Color.white.opacity(0.60),
-                                        lineWidth: folder.glassTheme == theme ? 2.2 : 1.1
-                                    )
-                                )
+                    Spacer(minLength: 4)
+                    if store.isDemoMode {
+                        Button { store.exitDemoMode() } label: {
+                            Label(t.pick("结束模拟", "End test", "テスト終了", "테스트 종료"), systemImage: "arrow.uturn.backward")
                         }
                         .buttonStyle(.liquidPlain)
-                        .onHover { hovering in
-                            state.hoveredTipID = hovering ? tipKey : (state.hoveredTipID == tipKey ? nil : state.hoveredTipID)
-                        }
-                        .overlay(alignment: .bottom) {
-                            if state.hoveredTipID == tipKey {
-                                LiquidTooltipBubble(text: t.glassTheme(theme))
-                                    .offset(y: 26)
-                            }
-                        }
-                        .zIndex(state.hoveredTipID == tipKey ? 200 : 1)
+                        .help(t.exitDemoStudioCaption)
                     }
+                    Button { store.simulateIncomingMessage(forFolderID: folder.id) } label: {
+                        Label(t.simulateMsg, systemImage: "bell.badge")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.065), in: Capsule())
+                    }
+                    .buttonStyle(.liquidPlain)
+                    .disabled(apps.isEmpty)
+                    .help(t.simulateMsgTooltip)
+                }
 
+                HStack(spacing: 8) {
+                    coverSwatches(folder: folder, t: t)
+                    Text(t.coverColor + " · " + t.glassTheme(folder.glassTheme))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(detailInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                    Spacer(minLength: 0)
                     if folder.coverStyle == .symbol {
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.primary.opacity(0.14))
-                            .frame(width: 1, height: 14)
-                            .padding(.horizontal, 2)
-
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             ForEach(DockTileRenderer.suggestedSymbols, id: \.name) { item in
+                                let selected = folder.symbolName == item.name
                                 Button {
                                     var updated = folder
                                     updated.symbolName = item.name
                                     store.updateFolder(updated)
                                 } label: {
                                     Image(systemName: item.name)
-                                        .font(.system(size: 10.5))
-                                        .frame(width: 22, height: 22)
-                                        .background(
-                                            Circle().fill(folder.symbolName == item.name ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.06))
-                                        )
+                                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                        .frame(width: 26, height: 26)
+                                        .background(Circle().fill(Color.primary.opacity(selected ? 0.13 : 0.04)))
+                                        .overlay(Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 1.5))
                                 }
                                 .buttonStyle(.liquidPlain)
+                                .accessibilityLabel(item.label)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
                     }
                 }
-                .frame(height: 22, alignment: .leading)
-                .zIndex(60)
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        onPreviewFolder()
-                    } label: {
-                        Text(t.previewPopover)
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 7)
-                            .background(
-                                Capsule()
-                                    .fill(Color.white.opacity(0.84))
-                                    .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1))
-                            )
-                            .foregroundColor(Color(red: 0.08, green: 0.11, blue: 0.18))
-                    }
-                    .buttonStyle(.liquidPlain)
-                    .onHover { hovering in
-                        state.hoveredTipID = hovering ? "preview" : (state.hoveredTipID == "preview" ? nil : state.hoveredTipID)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if state.hoveredTipID == "preview" {
-                            LiquidTooltipBubble(text: t.previewPopoverTooltip)
-                                .offset(y: -34)
-                        }
-                    }
-                    .zIndex(state.hoveredTipID == "preview" ? 200 : 1)
-
-                    Button {
-                        store.simulateIncomingMessage(forFolderID: folder.id)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "bell.badge")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(t.simulateMsg)
-                                .font(.system(size: 12, weight: .medium))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .foregroundColor(store.isDemoMode ? Color.red : .primary.opacity(0.84))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(store.isDemoMode ? Color.red.opacity(0.12) : Color.primary.opacity(0.07))
-                                .overlay(Capsule().strokeBorder(store.isDemoMode ? Color.red.opacity(0.32) : Color.white.opacity(0.45), lineWidth: 1))
-                        )
-                    }
-                    .buttonStyle(.liquidPlain)
-                    .onHover { hovering in
-                        state.hoveredTipID = hovering ? "simulate" : (state.hoveredTipID == "simulate" ? nil : state.hoveredTipID)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if state.hoveredTipID == "simulate" {
-                            LiquidTooltipBubble(text: t.simulateMsgTooltip)
-                                .offset(y: -34)
-                        }
-                    }
-                    .zIndex(state.hoveredTipID == "simulate" ? 200 : 1)
-                }
-                .zIndex(80)
-
-                Group {
-                    if store.isDemoMode {
-                        Button {
-                            store.exitDemoMode()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.uturn.backward.circle.fill")
-                                    .font(.system(size: 10))
-                                Text(t.exitDemoStudioCaption)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundColor(.red.opacity(0.88))
-                        }
-                        .buttonStyle(.liquidPlain)
-                    } else {
-                        Text(t.hiddenInFolderBadge)
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(height: 14)
+                .frame(height: 32, alignment: .leading)
             }
         }
-        .padding(13)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
         .background(glassCardBackground)
+    }
+
+    private func coverSwatches(folder: FolderGroupConfig, t: L10n) -> some View {
+        HStack(spacing: 2) {
+            ForEach(FolderGlassTheme.allCases) { theme in
+                let selected = folder.glassTheme == theme
+                let colors = theme.gradientColors
+                Button {
+                    guard !selected else { return }
+                    var updated = folder
+                    updated.glassTheme = theme
+                    store.updateFolder(updated)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(colors: [Color(colors.top), Color(colors.bottom)],
+                                                 startPoint: .top, endPoint: .bottom))
+                            .frame(width: 24, height: 24)
+                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.48), lineWidth: 1))
+                        if selected {
+                            Circle().strokeBorder(Color.accentColor, lineWidth: 2).frame(width: 31, height: 31)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13, weight: .heavy))
+                                .foregroundColor(Color(colors.symbolColor))
+                        }
+                    }
+                    .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.liquidPlain)
+                .help(t.glassTheme(theme))
+                .accessibilityLabel(t.coverColor + " · " + t.glassTheme(theme))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .fixedSize()
     }
 
     // MARK: - Airy Glass App Shelf
@@ -1867,15 +1816,21 @@ struct StudioView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Text(t.appsSectionTitle(apps.count))
-                    .font(.system(size: 13, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.appsSectionTitle(apps.count))
+                        .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    if apps.count > 1 {
+                        Text(folder.coverStyle == .grid2x2 ? t.coverHint : t.reorderHint)
+                            .font(.system(size: 11)).foregroundColor(detailInk).lineLimit(2)
+                    }
+                }
 
                 Spacer()
 
                 HStack(spacing: 6) {
                     Text(t.popoverStyleLabel)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(detailInk)
                         .lineLimit(1)
                         .fixedSize()
 
@@ -1894,9 +1849,10 @@ struct StudioView: View {
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
                                     .background(Capsule().fill(active ? Color.white.opacity(0.88) : Color.clear))
-                                    .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : .secondary)
+                                    .foregroundColor(active ? Color(red: 0.08, green: 0.11, blue: 0.18) : detailInk)
                             }
                             .buttonStyle(.liquidPlain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
                     .padding(2)
@@ -1933,7 +1889,7 @@ struct StudioView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(actionInk)
                 }
                 .buttonStyle(.liquidPlain)
             }
@@ -1942,10 +1898,10 @@ struct StudioView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "square.grid.2x2")
                         .font(.system(size: 26))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(detailInk)
                     Text(t.emptyFolderTitle)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(detailInk)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 26)
@@ -1970,7 +1926,7 @@ struct StudioView: View {
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .font(.system(size: 15))
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(detailInk)
                                             .background(Circle().fill(Color.white).padding(2))
                                     }
                                     .buttonStyle(.liquidPlain)
@@ -1981,24 +1937,28 @@ struct StudioView: View {
                                         .foregroundColor(.white)
                                         .padding(.horizontal, badge.count > 1 ? 5 : 0)
                                         .frame(minWidth: 18, minHeight: 18)
-                                        .background(Capsule().fill(Color(red: 1.0, green: 0.23, blue: 0.19)))
+                                        .background(Capsule().fill(DockRGBColor.defaultBadgeRed.swiftUIColor))
                                         .offset(x: 6, y: -5)
                                 }
                             }
 
                             HStack(spacing: 4) {
                                 if app.isRunning {
-                                    Circle().fill(Color.green).frame(width: 5, height: 5)
+                                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                                        .help(t.runningLabel).accessibilityLabel(t.runningLabel)
                                 }
                                 Text(app.name)
                                     .font(.system(size: 12, weight: .medium))
                                     .lineLimit(1)
                             }
 
-                            Text(index < 4 ? t.coverSlot(index + 1) : t.gridSlot)
-                                .font(.system(size: 9.5))
-                                .foregroundColor(.secondary)
+                            if folder.coverStyle == .grid2x2 {
+                                Text(index < 4 ? t.coverSlot(index + 1) : t.gridSlot)
+                                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                                    .foregroundColor(detailInk).lineLimit(1)
+                            }
                         }
+                        .frame(minHeight: 76)
                         .padding(.vertical, 8)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity)
@@ -2010,6 +1970,7 @@ struct StudioView: View {
                                         .strokeBorder(hovered ? Color.white.opacity(0.55) : Color.clear, lineWidth: 1)
                                 )
                         )
+                        .help(app.isRunning ? app.name + " · " + t.runningLabel : app.name)
                         .onHover { isIn in
                             state.hoveredAppID = isIn ? app.bundleIdentifier : nil
                         }
@@ -2074,17 +2035,17 @@ struct StudioView: View {
                 Text(t.livePopoverPreviewBadge(style: folder.popoverStyle, cols: metrics.columns, rows: metrics.rows, count: apps.count))
                     .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(actionInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3.5)
                     .background(Capsule().fill(Color.accentColor.opacity(0.13)))
 
                 Spacer(minLength: 6)
 
-                Text(t.livePopoverClickHint)
-                    .font(.system(size: 10.5))
+                Label(t.livePopoverClickHint, systemImage: "cursorarrow.click")
+                    .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(detailInk)
             }
             .frame(height: 22)
 
@@ -2139,6 +2100,8 @@ struct StudioView: View {
                 )
             }
             .buttonStyle(.liquidPlain)
+            .accessibilityLabel(t.previewPopover)
+            .help(t.previewPopoverTooltip)
         }
         .padding(12)
         .background(glassCardBackground)
@@ -2287,7 +2250,7 @@ struct StudioView: View {
 
     private func liveMiniDockAnchor(folder: FolderGroupConfig, apps: [TrackedApp]) -> some View {
         let dockPalette = store.dockAdaptivePalette
-        let dockFill = dockPalette.baseSurface.swiftUIColor.opacity(max(0.32, store.config.dockBackgroundOpacity))
+        let dockFill = dockPalette.baseSurface.swiftUIColor.opacity(store.config.dockBackgroundOpacity)
         return HStack(spacing: 7) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(dockPalette.divider.swiftUIColor)
@@ -2398,7 +2361,7 @@ struct StudioView: View {
                     .frame(width: 7, height: 7)
                 Text(active ? t.dockTakeoverModeTitle : t.dockPreviewModeTitle)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(detailInk)
                     .lineLimit(1)
             }
 
@@ -2451,7 +2414,7 @@ struct StudioView: View {
                 } label: {
                     Text(t.quitDockNest)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.primary)
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 12)

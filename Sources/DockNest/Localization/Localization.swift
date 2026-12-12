@@ -103,6 +103,11 @@ struct L10n {
         }
     }
 
+    var coverColor: String { pick("封面底色", "Cover color", "カバーの色", "커버 색상") }
+    var runningLabel: String { pick("运行中", "Running", "実行中", "실행 중") }
+    var reorderHint: String { pick("拖动排序", "Drag to reorder", "ドラッグで並べ替え", "드래그하여 정렬") }
+    var coverHint: String { pick("拖动排序，前 4 个显示在封面", "Drag to reorder · First 4 on cover", "ドラッグで並べ替え、先頭 4 件がカバーに", "드래그하여 정렬 · 처음 4개는 커버에 표시") }
+
     func glassTheme(_ theme: FolderGlassTheme) -> String {
         switch theme {
         case .frost: return pick("冰晶琉璃", "Crystal Frost", "クリスタル", "크리스탈 프로스트")
@@ -149,7 +154,7 @@ struct L10n {
         pick("恢复已取消的 \(count) 个 Dock 图标", "Restore \(count) Unpinned", "解除した \(count) 件を復元", "해제한 \(count)개 복원")
     }
     func appsSectionTitle(_ count: Int) -> String {
-        pick("已收纳 \(count) 个应用（前 4 个映射至封面四格）", "\(count) Apps (Top 4 shown on cover)", "\(count) 個のアプリ（先頭 4 件をカバー表示）", "앱 \(count)개 (상위 4개 커버 표시)")
+        pick("\(count) 个应用", count == 1 ? "1 app" : "\(count) apps", "\(count) 個のアプリ", "앱 \(count)개")
     }
     var columns3: String { pick("3 列", "3 Col", "3 列", "3열") }
     var columns4: String { pick("4 列", "4 Col", "4 列", "4열") }
@@ -173,9 +178,9 @@ struct L10n {
     var emptyFolderAction: String { pick("打开工作台添加应用", "Open Studio to Add Apps", "Studio でアプリを追加", "Studio에서 앱 추가") }
     var pinnedInDockBadge: String { pick("当前在程序坞", "In Dock", "Dock 固定中", "Dock에 고정됨") }
     func coverSlot(_ index: Int) -> String {
-        pick("封面 #\(index)", "Cover #\(index)", "カバー #\(index)", "커버 #\(index)")
+        pick("封面 \(index)", "Cover \(index)", "カバー \(index)", "커버 \(index)")
     }
-    var gridSlot: String { pick("收起项", "Grid", "グリッド", "그리드") }
+    var gridSlot: String { pick("仅展开时显示", "In popover only", "展開時のみ", "펼칠 때만 표시") }
     var addBtn: String { pick("添加", "Add", "追加", "추가") }
     var removeBtn: String { pick("移除", "Remove", "削除", "제거") }
     var closeBtn: String { pick("关闭", "Close", "閉じる", "닫기") }
@@ -230,16 +235,12 @@ struct L10n {
             "기본 Dock 숨김 상태입니다. 종료 시 자동 복원되며 다음 실행 시 자동으로 다시 전환됩니다."
         )
     }
-    var hiddenInFolderBadge: String {
-        pick("已收进文件夹，不再在底部重复出现", "Collapsed inside folder, hidden from main bar", "フォルダ内に統合済み", "폴더에 통합됨")
-    }
-
     // Settings Tab & Appearance & Reset
     var settingsTabTitle: String { pick("外观与设置", "Settings", "外観と設定", "외관 및 설정") }
     var dockAppearanceTitle: String { pick("底部程序坞外观", "Dock Bar Appearance", "Dock バー外観", "하단 Dock 외관") }
     var popoverAppearanceTitle: String { pick("文件夹弹窗外观", "Folder Popover Appearance", "フォルダポップオーバー外観", "폴더 팝오버 외관") }
     var backgroundTintLabel: String { pick("背景色调", "Surface Tint", "背景トーン", "배경 톤") }
-    var opacityLabel: String { pick("背景透明度", "Opacity", "不透明度", "불투명도") }
+    var opacityLabel: String { pick("背景不透明度", "Opacity", "不透明度", "불투명도") }
     var iconSpacingLabel: String { pick("图标间距", "Icon Spacing", "アイコン間隔", "아이콘 간격") }
     var nativeDefaultLabel: String { pick("原生默认", "Default", "標準", "기본값") }
     var dockBehaviorTitle: String { pick("程序坞接管与权限", "Dock Takeover & Permissions", "Dock 置換と権限", "Dock 대체 및 권한") }
@@ -260,7 +261,7 @@ struct L10n {
         )
     }
     var confirmDeleteBtn: String { pick("确认删除", "Delete", "削除する", "삭제") }
-    var appearanceResetDone: String { pick("已恢复默认背景色、透明度与图标大小", "Appearance reset to defaults", "外観を初期値に戻しました", "외관이 기본값으로 복원되었습니다") }
+    var appearanceResetDone: String { pick("已恢复默认背景色、不透明度与图标大小", "Appearance reset to defaults", "外観を初期値に戻しました", "외관이 기본값으로 복원되었습니다") }
 
     func dockTintName(_ tint: DockSurfaceTint) -> String {
         switch tint {
@@ -637,7 +638,7 @@ struct L10n {
         }
     }
     var livePopoverClickHint: String {
-        pick("点击预览图可弹出真实悬浮窗", "Click preview to open live popover", "クリックで実物ポップオーバーを表示", "미리보기 클릭 시 실제 팝오버 열기")
+        pick("点击下图打开弹窗", "Click below to open", "下の画像で開く", "아래 미리보기 클릭")
     }
 
     // MARK: - v0.6.0 Adaptive Color Engine, 4-Way Studio Theme, 3-Tab Settings & Entry Closure
@@ -669,19 +670,19 @@ struct L10n {
     }
 
     var customColorLabel: String {
-        pick("自由取色", "Custom", "カスタム", "사용자 색")
+        pick("自定义", "Custom", "カスタム", "사용자 색")
     }
     var customColorClearBtn: String {
         pick("恢复预设", "Preset", "プリセット", "프리셋")
     }
     var adaptiveLightInkTag: String {
-        pick("浅底深墨", "Light · Dark Ink", "明背景・濃字", "밝은 배경")
+        pick("深色文字", "Dark text", "明背景・濃字", "밝은 배경")
     }
     var adaptiveDarkInkTag: String {
-        pick("深底亮字", "Dark · Light Ink", "暗背景・明字", "어두운 배경")
+        pick("浅色文字", "Light text", "暗背景・明字", "어두운 배경")
     }
     var badgeCollisionGuardTag: String {
-        pick("红点撞色已避让", "Badge Contrast Guard", "赤バッジ回避中", "배지 충돌 회피")
+        pick("已增强角标对比度", "High-contrast badge", "赤バッジ回避中", "배지 충돌 회피")
     }
 
     var hotkeyToggleStudioLabel: String {

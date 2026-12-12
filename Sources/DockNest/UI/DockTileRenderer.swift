@@ -25,7 +25,7 @@ enum DockTileRenderer {
 
     static func renderFolderIcon(folder: FolderGroupConfig, apps: [TrackedApp]) -> NSImage {
         let top4 = Array(apps.prefix(4))
-        let appSig = top4.map { "\($0.bundleIdentifier):\($0.hasAnyUnread ? 1 : 0)" }.joined(separator: ",")
+        let appSig = top4.map { "\($0.bundleIdentifier):\($0.appPath):\($0.hasAnyUnread ? 1 : 0)" }.joined(separator: ",")
         let cacheKey = "\(folder.coverStyle.rawValue)|\(folder.glassTheme.rawValue)|\(folder.symbolName)|\(appSig)"
         if let cached = coverCache[cacheKey] {
             return cached
