@@ -55,7 +55,7 @@ Choose per folder between **Smart Adaptive Grid** (`1–4` → `2×2`, `5–9` �
 
 ### Liquid Glass Studio & Independent Appearance Controls
 
-Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch popover styles, fine-tune Dock tint/opacity/size/spacing (`0px` native default to `16px`), and independently style your folder popovers — all in **English, 简体中文, 日本語, and 한국어**.
+Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch popover styles, pick a **4-way Studio theme** (*Follow System / Light / Dark / Follow Dock*), and fine-tune Dock & Popover preset tints or **custom colors** (with automatic WCAG luminance ink adaptation and red-badge Hue-Collision Guard), opacity, icon size (`32px–68px`), and spacing (`0px–16px`) across 3 single-screen Settings tabs — all in **English, 简体中文, 日本語, and 한국어**.
 
 <p align="center">
   <img src="./docs/en/showcase-studio.jpg" width="100%" alt="DockNest Liquid Glass Studio — Folder Management and Independent Dock & Popover Controls" />
@@ -66,11 +66,11 @@ Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch p
 ## Highlights
 
 - **True Collapse of Running Apps & iOS-Style Merge/Pop-Out**: Once grouped inside a DockNest folder, apps stay neatly inside even while running — zero duplicate icons on the main bar. Drag any Dock app onto a folder or another app (hold `280ms`) to merge directly, or drag out of a popover back onto the Dock.
-- **2×2 Live Thumbnail + Global Unread Hotkeys (`⌥M` / `⌥F`)**: Identify which child app received new messages directly on the 2×2 cover; background serial `AXStatusLabel` polling retains your last valid count on transient errors. Press **`⌥M`** anytime to jump straight to (and cycle through) the latest unread app, or **`⌥F`** to toggle your primary folder.
+- **2×2 Live Thumbnail + Global Hotkeys (`⌥M` / `⌥F` / `⌥S`) & Menu Bar Quick Entry**: Identify which child app received new messages directly on the 2×2 cover; background serial `AXStatusLabel` polling retains your last valid count on transient errors. Press **`⌥M`** to jump/cycle through unread apps, **`⌥F`** to toggle your primary folder, **`⌥S`** to toggle Studio, or access quick actions from the optional top menu bar icon.
 - **Dual Popover Styles, Live Studio Preview & Hover-to-Open**: Switch between **Smart Adaptive Grid** and **Ultra-Compact Horizontal Capsule** per folder with an instant live-morphing preview right inside Studio, optional hover-to-open folders, seamless bottom anchor carets, and independent scrolling for large folders.
 - **Zero-Restart Smooth Takeover, Fullscreen Auto-Hide & Multi-Display**: Prefers Apple's official `System Events` for zero-`killall Dock` smooth transitions (`CFPreferences` fallback included), passes clicks cleanly through transparent Dock margins, supports **Always Show / Hide in Fullscreen / Auto-Hide**, and works across multiple displays (**Primary / Follow Mouse / Specific Display**).
 - **Focus Profiles, File Drag-and-Drop & Opt-In Window Previews**: Switch Work / Off-Work profiles to hide or mute work folders without leaking running apps back to the Dock; drop files onto apps, Trash, or folders (auto-opens after `300ms`); optionally enable **ScreenCaptureKit live window previews** on hover (off by default to keep permissions minimal).
-- **Launch at Login, Config Backup & Native SHA-256 Updater**: Native `SMAppService` Launch at Login + Silent Startup, versioned JSON config export/import (with automatic pre-import backup), resilient config decoding, recursive app discovery (including `/System/Applications/Utilities`), and built-in GitHub Releases update checking with SHA-256 verification.
+- **Login-Item Silent Startup, Config Backup & Native SHA-256 Updater**: Native `SMAppService` Launch at Login with `keyAELaunchedAsLogInItem` silent-startup separation (manual launch still opens Studio cleanly, and reopening surfaces the running Studio without killing takeover), versioned JSON config export/import (with automatic pre-import backup), resilient config decoding, recursive app discovery (including `/System/Applications/Utilities`), and built-in GitHub Releases update checking with SHA-256 verification.
 - **Private by Design**: Single process, zero telemetry, zero modifications to third-party app bundles — network is only accessed when you explicitly click **Check for Updates**.
 
 ---
@@ -150,14 +150,16 @@ DockNest/
 ├── Package.swift
 ├── docs/                                    # App icon & visual README showcases
 ├── Sources/DockNest/
-│   ├── AppMain.swift                        # Single-instance accessory app entry & SIGTERM restore
+│   ├── AppMain.swift                        # Single-instance reopen, menu bar entry, login-item silent launch & SIGTERM restore
 │   ├── Localization/Localization.swift      # Built-in EN / ZH / JA / KO strings
-│   ├── Models/FolderModels.swift            # Resilient Codable config, popover styles & glass tints
+│   ├── Models/
+│   │   ├── AdaptiveSurfaceEngine.swift      # 4-layer WCAG contrast math, Hue-Collision Guard & 4-way Studio palette
+│   │   └── FolderModels.swift               # Resilient Codable config, popover styles, custom colors & hotkeys
 │   ├── Services/
 │   │   ├── AppCatalog.swift                 # Recursive app discovery (incl. Utilities) & icon cache
 │   │   ├── BadgeMonitor.swift               # Background AX polling, Focus Profiles, hotkey cycling & backup
 │   │   ├── DockPersistenceManager.swift     # Read-only native Dock app order inspector
-│   │   ├── GlobalHotKeyManager.swift        # Official Carbon global hotkeys (⌥M / ⌥F)
+│   │   ├── GlobalHotKeyManager.swift        # Official Carbon global hotkeys (⌥M / ⌥F / ⌥S)
 │   │   ├── LaunchAtLoginManager.swift       # Native SMAppService login item integration
 │   │   ├── NativeDockTakeoverManager.swift  # Zero-restart System Events takeover & verified CFPreferences fallback
 │   │   ├── UpdateCheckerService.swift       # Native GitHub Releases SemVer + SHA-256 updater
@@ -170,8 +172,8 @@ DockNest/
 │       ├── FolderPopoverView.swift          # Smart Grid & Horizontal Capsule dual-style popover + file drop
 │       ├── LiquidGlassControls.swift        # Custom toggles, steppers, slider, tooltips & popovers
 │       ├── OnboardingView.swift             # First-launch guided setup preserving existing folders
-│       ├── StudioView.swift                 # Adaptive Liquid Glass Studio, live popover preview & settings
-│       ├── StudioWindowController.swift     # Borderless frosted glass window host
+│       ├── StudioView.swift                 # Adaptive 4-way Liquid Glass Studio, 3-tab settings & custom color pickers
+│       ├── StudioWindowController.swift     # Borderless frosted glass window host with theme appearance sync
 │       └── WindowPreviewPanelController.swift # Floating live window thumbnail preview card
 ├── packaging/homebrew/Casks/docknest.rb     # Homebrew Cask formula
 ├── scripts/
@@ -181,7 +183,7 @@ DockNest/
 │   ├── build_app.sh                         # Release build (native or Universal arm64+x86_64) + sign
 │   ├── build_dmg.sh                         # Distributable Universal DMG packager + hdiutil verify
 │   ├── verify.sh                            # Zero-dependency regression test runner
-│   └── verify_regression.swift              # 12-check isolated regression suite covering core invariants
+│   └── verify_regression.swift              # 13-check isolated regression suite covering core invariants
 └── .github/workflows/release.yml            # macos-26 CI verification & Universal Release DMG + Cask builder
 ```
 
