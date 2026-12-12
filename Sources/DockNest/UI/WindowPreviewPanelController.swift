@@ -116,6 +116,9 @@ private struct WindowPreviewPopoverView: View {
                 windowThumbnailBody(item: item, isDark: isDark, secondaryInk: secondaryInk)
                 if hovered {
                     windowHoverActionButtons(item: item)
+                        .disabled(!item.verifiedForActions)
+                        .opacity(item.verifiedForActions ? 1 : 0.4)
+                        .help(item.verifiedForActions ? item.title : "无法唯一确认窗口，仅可切换应用")
                 }
             }
 
@@ -235,18 +238,10 @@ final class WindowPreviewPanelController: NSObject {
                 self?.hideImmediately()
             },
             onMinimize: { [weak self] item in
-                WindowPreviewService.minimizeWindow(item)
-                self?.state.items.removeAll { $0.windowID == item.windowID }
-                if self?.state.items.isEmpty == true {
-                    self?.hideImmediately()
-                }
+                self?.perform(item, minimize: true)
             },
             onClose: { [weak self] item in
-                WindowPreviewService.closeWindow(item)
-                self?.state.items.removeAll { $0.windowID == item.windowID }
-                if self?.state.items.isEmpty == true {
-                    self?.hideImmediately()
-                }
+                self?.perform(item, minimize: false)
             },
             onHoverPanel: { [weak self] inside in
                 if inside {
@@ -287,11 +282,35 @@ final class WindowPreviewPanelController: NSObject {
 
         fetchTask?.cancel()
         fetchTask = Task { [weak self] in
-            let enriched = await WindowPreviewService.fetchThumbnails(for: baseItems)
+            let enriched = await Task.detached(priority: .userInitiated) {
+                let thumbnails = await WindowPreviewService.fetchThumbnails(for: baseItems)
+                return thumbnails.map { item -> WindowPreviewItem in
+                    var result = item
+                    result.verifiedForActions = WindowPreviewService.canControl(item)
+                    return result
+                }
+            }.value
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, self.currentBundleID == bundleIdentifier, self.panel.isVisible else { return }
                 self.state.items = enriched
+            }
+        }
+    }
+
+    private func perform(_ item: WindowPreviewItem, minimize: Bool) {
+        let requested = minimize ? WindowPreviewService.minimizeWindow(item) : WindowPreviewService.closeWindow(item)
+        guard requested else {
+            if let i = state.items.firstIndex(where: { $0.id == item.id }) { state.items[i].verifiedForActions = false }
+            return
+        }
+        for delay in [0.25, 0.8, 1.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.currentBundleID == item.bundleIdentifier,
+                      self.state.items.contains(where: { $0.id == item.id && $0.pid == item.pid }),
+                      WindowPreviewService.confirmedRemoved(item, minimized: minimize) else { return }
+                self.state.items.removeAll { $0.id == item.id }
+                if self.state.items.isEmpty { self.hideImmediately() }
             }
         }
     }

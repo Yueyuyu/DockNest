@@ -15,6 +15,7 @@ struct WindowPreviewItem: Identifiable {
     let title: String
     let bounds: CGRect
     var thumbnail: NSImage?
+    var verifiedForActions = false
 }
 
 enum WindowPreviewService {
@@ -117,57 +118,71 @@ enum WindowPreviewService {
         }
     }
 
-    static func minimizeWindow(_ item: WindowPreviewItem) {
-        if let axWin = matchingAXWindow(for: item) {
-            AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
-        }
+    static func minimizeWindow(_ item: WindowPreviewItem) -> Bool {
+        guard let win = matchingAXWindow(for: item) else { return false }
+        return AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
     }
 
-    static func closeWindow(_ item: WindowPreviewItem) {
-        guard let axWin = matchingAXWindow(for: item) else { return }
-        var closeBtnRef: AnyObject?
-        if AXUIElementCopyAttributeValue(axWin, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
-           let closeBtn = closeBtnRef {
-            AXUIElementPerformAction(closeBtn as! AXUIElement, kAXPressAction as CFString)
-        }
+    static func closeWindow(_ item: WindowPreviewItem) -> Bool {
+        guard let win = matchingAXWindow(for: item) else { return false }
+        var button: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, kAXCloseButtonAttribute as CFString, &button) == .success,
+              let button, CFGetTypeID(button) == AXUIElementGetTypeID() else { return false }
+        return AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
     }
+
+    static func sameFrame(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX - rhs.minX) <= 2 && abs(lhs.minY - rhs.minY) <= 2 &&
+        abs(lhs.width - rhs.width) <= 2 && abs(lhs.height - rhs.height) <= 2
+    }
+
+    static func uniqueIndex(title: String, bounds: CGRect, windows: [(String, CGRect)]) -> Int? {
+        guard !title.isEmpty else { return nil }
+        let matched = windows.indices.filter { title == windows[$0].0 && sameFrame(bounds, windows[$0].1) }
+        return matched.count == 1 ? matched[0] : nil
+    }
+
+    static func confirmedRemoved(_ item: WindowPreviewItem, minimized: Bool) -> Bool {
+        guard let records = CGWindowListCopyWindowInfo(.optionIncludingWindow, item.windowID) as? [[String: Any]] else { return false }
+        if records.isEmpty { return true }
+        guard minimized, let win = matchingAXWindow(for: item) else { return false }
+        var flag: CFTypeRef?
+        return AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &flag) == .success && flag as? Bool == true
+    }
+
+    static func canControl(_ item: WindowPreviewItem) -> Bool { matchingAXWindow(for: item) != nil }
 
     private static func matchingAXWindow(for item: WindowPreviewItem) -> AXUIElement? {
-        let appEl = AXUIElementCreateApplication(item.pid)
-        var windowsRef: AnyObject?
-        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-              let axWindows = windowsRef as? [AXUIElement],
-              !axWindows.isEmpty else {
-            return nil
+        guard AXIsProcessTrusted(), NSRunningApplication(processIdentifier: item.pid)?.bundleIdentifier == item.bundleIdentifier,
+              let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, item.windowID) as? [[String: Any]],
+              rows.count == 1, let row = rows.first,
+              row[kCGWindowNumber as String] as? CGWindowID == item.windowID,
+              row[kCGWindowOwnerPID as String] as? pid_t == item.pid,
+              let dict = row[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: dict), sameFrame(bounds, item.bounds),
+              let name = (row[kCGWindowName as String] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name == item.title else { return nil }
+        let app = AXUIElementCreateApplication(item.pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &ref) == .success,
+              let windows = ref as? [AXUIElement] else { return nil }
+        var candidates: [(String, CGRect)] = []
+        var elements: [AXUIElement] = []
+        for win in windows {
+            var title: CFTypeRef?, position: CFTypeRef?, size: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &title) == .success,
+                  (title as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) == name else { continue }
+            var pt = CGPoint.zero, sz = CGSize.zero
+            guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &position) == .success,
+                  AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &size) == .success,
+                  let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
+                  AXValueGetValue(position as! AXValue, .cgPoint, &pt),
+                  AXValueGetValue(size as! AXValue, .cgSize, &sz) else { return nil }
+            candidates.append((name, CGRect(origin: pt, size: sz)))
+            elements.append(win)
         }
-
-        for win in axWindows {
-            var titleRef: AnyObject?
-            if AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success,
-               let title = titleRef as? String,
-               !title.isEmpty,
-               title == item.title {
-                return win
-            }
-        }
-
-        // Fallback: match closest window origin
-        var bestWin: AXUIElement?
-        var bestDist = CGFloat.greatestFiniteMagnitude
-        for win in axWindows {
-            var posRef: AnyObject?
-            if AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
-               let axVal = posRef {
-                var pt = CGPoint.zero
-                if AXValueGetValue(axVal as! AXValue, .cgPoint, &pt) {
-                    let dist = hypot(pt.x - item.bounds.origin.x, pt.y - item.bounds.origin.y)
-                    if dist < bestDist {
-                        bestDist = dist
-                        bestWin = win
-                    }
-                }
-            }
-        }
-        return bestWin ?? axWindows.first
+        guard let index = uniqueIndex(title: name, bounds: bounds, windows: candidates) else { return nil }
+        return elements[index]
     }
 }
