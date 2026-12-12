@@ -37,8 +37,8 @@ macOS does not let you merge running messaging apps (WeChat, QQ, Lark/Feishu, Sl
 | :--- | :--- | :--- |
 | Collapse **running** apps into 1 folder slot | No (running apps always expand separately) | **Yes — 4+ active apps take only 1 slot** |
 | Real-time unread badge aggregation + per-app indicator | No | **Yes — 2×2 live mini red dots + total badge** |
-| Folder popover layout | Fixed stack / fan | **Smart Adaptive Grid (`2×2`–`4×N`) or Horizontal Capsule** |
-| Independent popover glass theme & opacity | No | **Yes — 6 themes (incl. Auto System) + 15%–100% opacity** |
+| Folder popover layout | Fixed stack / fan | **Smart Adaptive Grid (1–4 columns) or Horizontal Capsule** |
+| Separate background colors and opacity | No | **Dock 5%–100% · Popover 15%–100%** |
 | Safety & reversibility | N/A | **Preview-first, anti-overlap guard, auto-restores on quit** |
 
 ---
@@ -47,7 +47,7 @@ macOS does not let you merge running messaging apps (WeChat, QQ, Lark/Feishu, Sl
 
 ### Two Popover Styles × Six Independent Glass Themes
 
-Choose per folder between **Smart Adaptive Grid** (`1–4` → `2×2`, `5–9` → `3×3`, `10+` → scrollable `4×N`) and **Ultra-Compact Horizontal Capsule** (`1–6` single row right above the Dock). Popover background color & opacity are completely decoupled from your Dock bar so white windows never bleed through.
+The **Smart Adaptive Grid** uses one to four columns. Five apps fit in a `3×2` grid. The **Horizontal Capsule** fits up to six apps per row. Both scroll when needed. Choose a separate color and opacity for the Dock and the popover.
 
 <p align="center">
   <img src="./docs/en/showcase-popovers.jpg" width="100%" alt="DockNest Popover Styles — Smart Adaptive Grid and Ultra-Compact Horizontal Capsule" />
@@ -66,6 +66,8 @@ Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch p
 ## Highlights
 
 > **Unreleased.** Tap `⌥M` to cycle through unread apps or hold it for the list. Open Search, Shelf and Layouts with `⌥⇧Space`. Save a scene, assign it to a second display or undo layout changes. Window actions require a unique match. [Usage and verification notes in Chinese](docs/workspace.md)
+>
+> Cover color shows the selected name and a checkmark. The thumbnail cover shows the first four apps. Click the preview below to open the actual popover. DockNest looks up moved apps by bundle ID. If the lookup fails, right-click the app in Studio and choose **Locate app…**. Only successful launches or activations appear in Recents.
 
 - **True Collapse of Running Apps & iOS-Style Merge/Pop-Out**: Once grouped inside a DockNest folder, apps stay neatly inside even while running — zero duplicate icons on the main bar. Drag any Dock app onto a folder or another app (hold `280ms`) to merge directly, or drag out of a popover back onto the Dock.
 - **2×2 Live Thumbnail + Global Hotkeys (`⌥M` / `⌥F` / `⌥S`) & Menu Bar Quick Entry**: Identify which child app received new messages directly on the 2×2 cover; background serial `AXStatusLabel` polling retains your last valid count on transient errors. Press **`⌥M`** to jump/cycle through unread apps, **`⌥F`** to toggle your primary folder, **`⌥S`** to toggle Studio, or access quick actions from the optional top menu bar icon.
