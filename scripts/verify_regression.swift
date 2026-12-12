@@ -828,7 +828,93 @@ private func runAllChecks() {
         assertEqual(info.version, "0.5.1", "parsed version strips v prefix")
         assertEqual(info.dmgAssetName, "DockNest-0.5.1-universal.dmg", "must prefer universal DMG over single-arch DMG")
         assertEqual(info.expectedSHA256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "must extract matching SHA-256 checksum")
-        print("PASS [12/12]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
+        print("PASS [12/13]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
+    }
+
+    // ---------------------------------------------------------
+    // 13. 4-Layer Adaptive Color Engine, Hue-Collision Guard, 4-Way Studio Theme & Entry Closure Config
+    // ---------------------------------------------------------
+    do {
+        // Light/Dark polarity crossover at L >= 0.22
+        let whitePal = AdaptiveSurfacePalette(baseSurface: DockRGBColor(hex: "#F6F8FC")!)
+        assertTrue(whitePal.isLight, "light frost surface must resolve as light")
+        assertTrue(whitePal.baseSurface.contrast(with: whitePal.inkPrimary) >= 12.0, "dark ink on light frost must have high WCAG contrast")
+        assertTrue(!whitePal.badgeCollisionShifted, "light frost must not trigger red badge collision")
+
+        let darkPal = AdaptiveSurfacePalette(baseSurface: DockRGBColor(hex: "#141A26")!)
+        assertTrue(!darkPal.isLight, "dark smoke surface must resolve as dark")
+        assertTrue(darkPal.baseSurface.contrast(with: darkPal.inkPrimary) >= 12.0, "white ink on dark smoke must have high WCAG contrast")
+        assertTrue(!darkPal.badgeCollisionShifted, "dark smoke must not trigger red badge collision")
+
+        // Red custom background MUST trigger Hue-Collision Guard so unread badge stays >= 4.5:1 legible
+        let redSurface = DockRGBColor(hex: "#E63329")!
+        let redPal = AdaptiveSurfacePalette(baseSurface: redSurface)
+        assertTrue(redPal.badgeCollisionShifted, "vivid red Dock/Popover background must trigger Hue-Collision Guard")
+        assertTrue(redSurface.contrast(with: redPal.badgeFill) >= 4.5, "shifted unread badge must maintain >= 4.5:1 contrast against red background")
+        assertTrue(redPal.badgeFill.contrast(with: redPal.badgeText) >= 4.5, "badge label ink must maintain >= 4.5:1 contrast against shifted badge fill")
+
+        // 4-Way Studio Theme resolution (`followSystem / light / dark / followDock`)
+        let followSysLight = AdaptiveStudioPalette(mode: .followSystem, systemIsDark: false, dockSurface: DockRGBColor(hex: "#141A26")!)
+        assertTrue(!followSysLight.isDark && followSysLight.nsAppearanceName == nil, "followSystem must inherit nil NSAppearance")
+        let forcedDark = AdaptiveStudioPalette(mode: .dark, systemIsDark: false, dockSurface: DockRGBColor(hex: "#F6F8FC")!)
+        assertTrue(forcedDark.isDark && forcedDark.nsAppearanceName == .darkAqua, "forced dark must override light system")
+        let followLightDock = AdaptiveStudioPalette(mode: .followDock, systemIsDark: true, dockSurface: DockRGBColor(hex: "#F5E9D3")!)
+        assertTrue(!followLightDock.isDark && followLightDock.isTintedFromDock && followLightDock.nsAppearanceName == .aqua, "followDock on warm light custom color must resolve light Studio appearance")
+        let followDarkDock = AdaptiveStudioPalette(mode: .followDock, systemIsDark: false, dockSurface: DockRGBColor(hex: "#1B2A4A")!)
+        assertTrue(followDarkDock.isDark && followDarkDock.isTintedFromDock && followDarkDock.nsAppearanceName == .darkAqua, "followDock on deep navy custom color must resolve dark Studio appearance")
+
+        // Backward-compatible decoding of legacy v0.5.1 config (missing custom hex, studioThemeMode, toggleStudioHotKey, showMenuBarIcon)
+        let legacyJSON = """
+        {
+          "hasCompletedOnboarding": true,
+          "dockIconSize": 50,
+          "dockSurfaceTint": "ocean",
+          "language": "zh-Hans",
+          "folders": []
+        }
+        """.data(using: .utf8)!
+        let decodedLegacy = try! JSONDecoder().decode(DockNestAppConfig.self, from: legacyJSON)
+        assertEqual(decodedLegacy.studioThemeMode, .followSystem, "legacy config defaults studioThemeMode to followSystem")
+        assertEqual(decodedLegacy.toggleStudioHotKey, .defaultToggleStudio, "legacy config defaults toggleStudioHotKey to Option+S")
+        assertTrue(decodedLegacy.showMenuBarIcon, "legacy config defaults showMenuBarIcon to true")
+        assertTrue(decodedLegacy.dockCustomHex == nil && decodedLegacy.popoverCustomHex == nil, "legacy config leaves custom hex nil")
+
+        // Round-trip of custom hex, Studio theme, 3rd hotkey & menu bar visibility via ConfigStorage export/import
+        var v060 = DockNestAppConfig.empty
+        v060.dockCustomHex = "#ff4422" // normalized to uppercase
+        v060.popoverCustomHex = "224466"
+        v060.studioThemeMode = .followDock
+        v060.toggleStudioHotKey = GlobalHotKeyShortcut.toggleStudioPresets[1]
+        v060.showMenuBarIcon = false
+        let exported = try! ConfigStorage.exportJSON(config: v060, appVersion: "0.6.0")
+        let imported = try! ConfigStorage.parseImportedJSON(data: exported)
+        assertEqual(imported.dockCustomHex, "#FF4422", "custom dock hex normalizes & round-trips")
+        assertEqual(imported.popoverCustomHex, "#224466", "custom popover hex normalizes & round-trips")
+        assertEqual(imported.studioThemeMode, .followDock, "studioThemeMode round-trips")
+        assertEqual(imported.toggleStudioHotKey, GlobalHotKeyShortcut.toggleStudioPresets[1], "toggleStudioHotKey round-trips")
+        assertTrue(!imported.showMenuBarIcon, "showMenuBarIcon round-trips")
+
+        // Store state setters & resetAppearanceDefaults
+        let cfgURL = tempRoot.appendingPathComponent("adaptive_store.json")
+        let store = DockNestStore(
+            configFileURL: cfgURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] }
+        )
+        store.setDockCustomHex("#E63329")
+        assertTrue(store.dockAdaptivePalette.badgeCollisionShifted, "store dockAdaptivePalette must activate collision guard for red custom hex")
+        store.setStudioThemeMode(.followDock)
+        assertEqual(store.config.studioThemeMode, .followDock, "store updates studioThemeMode")
+        store.setDockSurfaceTint(.frost)
+        assertTrue(store.config.dockCustomHex == nil, "selecting a preset tint clears dockCustomHex")
+        store.setDockCustomHex("#E63329")
+        store.resetAppearanceDefaults()
+        assertTrue(store.config.dockCustomHex == nil && store.config.popoverCustomHex == nil && store.config.studioThemeMode == .followSystem, "resetAppearanceDefaults clears custom hexes and restores followSystem Studio theme")
+
+        print("PASS [13/13]: 4-layer adaptive color engine, Hue-Collision Guard, 4-way Studio theme & entry closure config verified")
     }
 
     print("ALL REGRESSION CHECKS PASSED!")
