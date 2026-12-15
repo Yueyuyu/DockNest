@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class CustomDockUIState: ObservableObject {
     @Published var hoveredID: String? = nil
+    @Published var suppressHoverTooltips: Bool = false
     @Published var dragSourceIndex: Int? = nil
     @Published var dragTargetIndex: Int? = nil
     @Published var mergeTargetIndex: Int? = nil
@@ -32,6 +33,22 @@ final class CustomDockUIState: ObservableObject {
         if mergeTargetIndex != nil {
             mergeTargetIndex = nil
         }
+    }
+
+    nonisolated static func resolvedTooltipText(
+        title: String,
+        isDraggingAny: Bool,
+        isHovered: Bool,
+        suppressHoverTooltips: Bool,
+        mergeBadgeHint: String?
+    ) -> String? {
+        if let mergeBadgeHint {
+            return mergeBadgeHint
+        }
+        guard !isDraggingAny, !suppressHoverTooltips, isHovered else {
+            return nil
+        }
+        return title
     }
 }
 
@@ -391,7 +408,7 @@ private struct CustomDockIconsStrip: View {
     // MARK: - Pure Math Zero-Jitter Offset & Gesture (+ iOS-Style Merge)
 
     private func neighborScale(_ index: Int) -> CGFloat {
-        guard store.config.workspace.wave, !reduceMotion, !state.isDraggingAny,
+        guard store.config.workspace.wave, !reduceMotion, !state.isDraggingAny, !state.suppressHoverTooltips,
               let hover = store.dockMainEntries.firstIndex(where: { $0.id == state.hoveredID }) else { return 1 }
         return abs(index - hover) == 1 ? 1.055 : 1
     }
@@ -670,8 +687,15 @@ private struct CustomDockIconsStrip: View {
         onHoverChanged: ((Bool) -> Void)? = nil,
         onTap: @escaping () -> Void
     ) -> some View {
-        let hovered = !state.isDraggingAny && state.hoveredID == id
-        let tipText = mergeBadgeHint ?? (hovered ? title : nil)
+        let rawHovered = state.hoveredID == id
+        let hovered = !state.isDraggingAny && !state.suppressHoverTooltips && rawHovered
+        let tipText = CustomDockUIState.resolvedTooltipText(
+            title: title,
+            isDraggingAny: state.isDraggingAny,
+            isHovered: rawHovered,
+            suppressHoverTooltips: state.suppressHoverTooltips,
+            mergeBadgeHint: mergeBadgeHint
+        )
 
         return VStack(spacing: 4) {
             ZStack(alignment: .topTrailing) {

@@ -5,9 +5,14 @@ import SwiftUI
 final class FolderFloatingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    var onCancel: (() -> Void)?
 
     override func cancelOperation(_ sender: Any?) {
-        orderOut(nil)
+        if let onCancel {
+            onCancel()
+        } else {
+            orderOut(nil)
+        }
     }
 }
 
@@ -27,6 +32,7 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible && !closing }
     var isPointerInside: Bool { viewState.isPointerInside }
+    var onVisibilityChanged: ((Bool) -> Void)?
 
     init(store: DockNestStore, onOpenStudio: @escaping () -> Void) {
         self.store = store
@@ -44,11 +50,14 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .floating
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.delegate = self
+        panel.onCancel = { [weak self] in
+            self?.hide()
+        }
 
         let rootView = FolderPopoverView(
             store: store,
@@ -143,6 +152,7 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
         }
         animatePanel(visible: true, switching: wasVisible && !closing)
+        onVisibilityChanged?(true)
     }
 
     private func animatePanel(visible: Bool, switching: Bool = false) {
@@ -219,6 +229,7 @@ final class FolderPanelController: NSObject, NSWindowDelegate {
         viewState.fileDropTargetBundleID = nil
         viewState.isPointerInside = false
         animatePanel(visible: false)
+        onVisibilityChanged?(false)
     }
 
     func windowDidResignKey(_ notification: Notification) {

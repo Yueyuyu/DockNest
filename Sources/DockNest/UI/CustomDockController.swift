@@ -3,6 +3,13 @@ import ApplicationServices
 import Combine
 import SwiftUI
 
+struct SystemDockWindowSummary: Equatable {
+    let ownerName: String
+    let layer: Int
+    let bounds: CGRect
+    let alpha: Double
+}
+
 struct DisplayDescriptor: Identifiable, Equatable {
     let id: UInt32
     let name: String
@@ -40,6 +47,7 @@ final class CustomDockController: NSObject {
     private var activeScreenID: UInt32?
 
     var isAnyPopoverVisible: (() -> Bool)?
+    var onYieldToSystemOverlay: (() -> Void)?
     var onFolderHoverOpen: ((String, NSPoint, Bool) -> Void)?
     var onFolderHoverLeave: (() -> Void)?
     var onAppHoverPreviewShow: ((DockAppItem, NSPoint, NSScreen?) -> Void)?
@@ -70,7 +78,7 @@ final class CustomDockController: NSObject {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let rootView = CustomDockView(
             store: store,
@@ -80,6 +88,7 @@ final class CustomDockController: NSObject {
             },
             onFolderClick: { [weak self] folderID in
                 self?.cancelHoverTimers()
+                self?.viewState.hoveredID = nil
                 let mouse = NSEvent.mouseLocation
                 onFolderClick(folderID, mouse)
             },
@@ -200,8 +209,12 @@ final class CustomDockController: NSObject {
         isPointerAtBottomRevealEdge: Bool,
         isPointerInsideDock: Bool,
         isAnyPopoverVisible: Bool,
-        isDragging: Bool
+        isDragging: Bool,
+        isSystemMissionControlOrForcedDockActive: Bool = false
     ) -> Bool {
+        if isSystemMissionControlOrForcedDockActive {
+            return true
+        }
         if isAnyPopoverVisible || isDragging {
             return false
         }
@@ -213,6 +226,50 @@ final class CustomDockController: NSObject {
         case .autoHideAlways:
             return !isPointerAtBottomRevealEdge && !isPointerInsideDock
         }
+    }
+
+    /// Detects when macOS Mission Control / Exposé is active, or when macOS forcibly reveals
+    /// the native Dock bar at the bottom of `targetScreenCGFrame` while DockNest takeover is active.
+    static func shouldYieldToSystemDockOrMissionControl(
+        windows: [SystemDockWindowSummary],
+        targetScreenCGFrame: CGRect,
+        takeoverNativeDock: Bool
+    ) -> Bool {
+        for win in windows {
+            guard win.ownerName == "Dock", win.alpha > 0.05 else { continue }
+            let rect = win.bounds
+            guard rect.intersects(targetScreenCGFrame),
+                  abs(rect.midX - targetScreenCGFrame.midX) < targetScreenCGFrame.width * 0.55 else {
+                continue
+            }
+
+            // 1. Mission Control / Exposé full-screen backdrop or top Spaces bar (always yield)
+            if win.layer >= 18 {
+                let isFullOverlay = rect.width >= targetScreenCGFrame.width - 12
+                    && rect.height >= targetScreenCGFrame.height - 60
+                let isSpacesTopBar = rect.minY <= targetScreenCGFrame.minY + 6
+                    && rect.width >= targetScreenCGFrame.width - 12
+                    && rect.height >= 40
+                    && rect.height < targetScreenCGFrame.height * 0.45
+                if isFullOverlay || isSpacesTopBar {
+                    return true
+                }
+            }
+
+            // 2. While DockNest owns the bottom edge (takeoverNativeDock == true), yield whenever
+            //    macOS forcibly shows the native Dock bar at kCGDockWindowLevel (20) so the two never overlap.
+            if takeoverNativeDock && win.layer == 20 {
+                let isVisibleBottomBar = rect.maxY >= targetScreenCGFrame.maxY - 24
+                    && rect.minY < targetScreenCGFrame.maxY - 24
+                    && rect.height >= 36
+                    && rect.height <= 220
+                    && rect.width >= 180
+                if isVisibleBottomBar {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Pure hit-test predicate used by WindowServer click-through gating and regression tests.
@@ -262,6 +319,15 @@ final class CustomDockController: NSObject {
     func revealTemporarilyIfHidden() {
         guard isAutoHidden else { return }
         applyAutoHiddenState(false)
+    }
+
+    func setOverlayPopoverVisible(_ visible: Bool) {
+        if viewState.suppressHoverTooltips != visible {
+            viewState.suppressHoverTooltips = visible
+        }
+        if visible && viewState.hoveredID != nil {
+            viewState.hoveredID = nil
+        }
     }
 
     var dockTopScreenY: CGFloat {
@@ -385,9 +451,7 @@ final class CustomDockController: NSObject {
             }
         }
 
-        if store.config.dockVisibilityMode != .alwaysShow {
-            evaluateAutoHide(mouseLocation: loc)
-        }
+        evaluateAutoHide(mouseLocation: loc)
         updateMousePassthrough(for: loc)
     }
 
@@ -414,11 +478,14 @@ final class CustomDockController: NSObject {
             }
         }
 
-        visibilityPollTimer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
+        visibilityPollTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.store.config.dockVisibilityMode != .alwaysShow else { return }
-                self.evaluateAutoHide(mouseLocation: NSEvent.mouseLocation)
-                self.additional.route(store: self.store, point: NSEvent.mouseLocation, fullscreen: self.isFrontmostAppFullscreen)
+                guard let self else { return }
+                let loc = NSEvent.mouseLocation
+                self.evaluateAutoHide(mouseLocation: loc)
+                if self.store.config.dockVisibilityMode != .alwaysShow {
+                    self.additional.route(store: self.store, point: loc, fullscreen: self.isFrontmostAppFullscreen)
+                }
             }
         }
     }
@@ -449,6 +516,7 @@ final class CustomDockController: NSObject {
         let isFullscreen = (mode == .autoHideOnFullscreen)
             ? isFrontmostAppFullscreen(on: screen)
             : false
+        let yieldToSystemOverlay = isSystemMissionControlOrForcedDockActive(on: screen)
 
         let shouldHide = Self.shouldAutoHideDock(
             mode: mode,
@@ -456,12 +524,48 @@ final class CustomDockController: NSObject {
             isPointerAtBottomRevealEdge: atBottomEdge,
             isPointerInsideDock: insideDock,
             isAnyPopoverVisible: isAnyPopoverVisible?() ?? false,
-            isDragging: viewState.isDraggingAny
+            isDragging: viewState.isDraggingAny,
+            isSystemMissionControlOrForcedDockActive: yieldToSystemOverlay
         )
+
+        if yieldToSystemOverlay && (isAnyPopoverVisible?() ?? false) {
+            onYieldToSystemOverlay?()
+        }
 
         if shouldHide != isAutoHidden {
             applyAutoHiddenState(shouldHide)
         }
+    }
+
+    private func isSystemMissionControlOrForcedDockActive(on screen: NSScreen) -> Bool {
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+        let targetCGFrame = CGRect(
+            x: screen.frame.minX,
+            y: primaryMaxY - screen.frame.maxY,
+            width: screen.frame.width,
+            height: screen.frame.height
+        )
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        var dockWindows: [SystemDockWindowSummary] = []
+        for entry in rawList {
+            guard let owner = entry[kCGWindowOwnerName as String] as? String,
+                  owner == "Dock",
+                  let layer = entry[kCGWindowLayer as String] as? Int,
+                  layer >= 18,
+                  let dict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: dict) else {
+                continue
+            }
+            let alpha = (entry[kCGWindowAlpha as String] as? Double) ?? 1.0
+            dockWindows.append(SystemDockWindowSummary(ownerName: owner, layer: layer, bounds: rect, alpha: alpha))
+        }
+        return Self.shouldYieldToSystemDockOrMissionControl(
+            windows: dockWindows,
+            targetScreenCGFrame: targetCGFrame,
+            takeoverNativeDock: store.config.takeoverNativeDock
+        )
     }
 
     private func applyAutoHiddenState(_ hidden: Bool) {

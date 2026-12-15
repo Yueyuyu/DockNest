@@ -94,6 +94,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return self.panelController.isVisible || self.windowPreviewController.isVisible
         }
 
+        let syncOverlayTooltipSuppression: () -> Void = { [weak self] in
+            guard let self else { return }
+            let anyVisible = self.panelController.isVisible || self.windowPreviewController.isVisible
+            self.dockController.setOverlayPopoverVisible(anyVisible)
+        }
+        panelController.onVisibilityChanged = { _ in
+            syncOverlayTooltipSuppression()
+        }
+        windowPreviewController.onVisibilityChanged = { _ in
+            syncOverlayTooltipSuppression()
+        }
+        dockController.onYieldToSystemOverlay = { [weak self] in
+            self?.panelController.hide()
+            self?.windowPreviewController.hideImmediately()
+        }
+
         dockController.onFolderHoverOpen = { [weak self] folderID, mousePoint, openedByHover in
             guard let self else { return }
             self.windowPreviewController.hideImmediately()

@@ -1260,7 +1260,105 @@ private func runAllChecks() {
         assertTrue(!reloaded.hasCustomAppBadgePreferences, "reset clears all custom app badge preferences")
         assertEqual(reloaded.appBadgePreference(for: "com.example.alpha"), .default, "reset restores default preference")
 
-        print("PASS [15/15]: unified badge center, multi-source fallback, per-app policies, stale Dock sync & deep links")
+        // 15g. Mission Control / forced native Dock overlap yield & popover tooltip suppression
+        let targetScreen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let normalNoDock: [SystemDockWindowSummary] = []
+        assertTrue(
+            !CustomDockController.shouldYieldToSystemDockOrMissionControl(
+                windows: normalNoDock,
+                targetScreenCGFrame: targetScreen,
+                takeoverNativeDock: true
+            ),
+            "normal desktop with hidden native Dock must not yield"
+        )
+        let missionControlOverlay = [
+            SystemDockWindowSummary(ownerName: "Dock", layer: 20, bounds: CGRect(x: 0, y: 0, width: 1512, height: 982), alpha: 1.0)
+        ]
+        assertTrue(
+            CustomDockController.shouldYieldToSystemDockOrMissionControl(
+                windows: missionControlOverlay,
+                targetScreenCGFrame: targetScreen,
+                takeoverNativeDock: false
+            ),
+            "Mission Control full overlay must yield even in preview mode"
+        )
+        let spacesTopBar = [
+            SystemDockWindowSummary(ownerName: "Dock", layer: 20, bounds: CGRect(x: 0, y: 0, width: 1512, height: 112), alpha: 1.0)
+        ]
+        assertTrue(
+            CustomDockController.shouldYieldToSystemDockOrMissionControl(
+                windows: spacesTopBar,
+                targetScreenCGFrame: targetScreen,
+                takeoverNativeDock: true
+            ),
+            "Mission Control Spaces top bar must trigger yield"
+        )
+        let forcedNativeDockBar = [
+            SystemDockWindowSummary(ownerName: "Dock", layer: 20, bounds: CGRect(x: 100, y: 902, width: 1312, height: 80), alpha: 1.0)
+        ]
+        assertTrue(
+            CustomDockController.shouldYieldToSystemDockOrMissionControl(
+                windows: forcedNativeDockBar,
+                targetScreenCGFrame: targetScreen,
+                takeoverNativeDock: true
+            ),
+            "forced native Dock bar during active takeover must yield to prevent double-Dock overlap"
+        )
+        assertTrue(
+            !CustomDockController.shouldYieldToSystemDockOrMissionControl(
+                windows: forcedNativeDockBar,
+                targetScreenCGFrame: targetScreen,
+                takeoverNativeDock: false
+            ),
+            "normal native Dock bar in Safe Preview mode must NOT hide DockNest"
+        )
+        assertTrue(
+            CustomDockController.shouldAutoHideDock(
+                mode: .alwaysShow,
+                isFrontmostFullscreenOnTargetScreen: false,
+                isPointerAtBottomRevealEdge: true,
+                isPointerInsideDock: true,
+                isAnyPopoverVisible: true,
+                isDragging: false,
+                isSystemMissionControlOrForcedDockActive: true
+            ),
+            "Mission Control yield overrides alwaysShow and open popover"
+        )
+
+        assertEqual(
+            CustomDockUIState.resolvedTooltipText(
+                title: "Comm",
+                isDraggingAny: false,
+                isHovered: true,
+                suppressHoverTooltips: false,
+                mergeBadgeHint: nil
+            ),
+            "Comm",
+            "hover tooltip displays when no popover is open"
+        )
+        assertTrue(
+            CustomDockUIState.resolvedTooltipText(
+                title: "Comm",
+                isDraggingAny: false,
+                isHovered: true,
+                suppressHoverTooltips: true,
+                mergeBadgeHint: nil
+            ) == nil,
+            "hover tooltip suppressed while folder popover or window preview is open"
+        )
+        assertEqual(
+            CustomDockUIState.resolvedTooltipText(
+                title: "Comm",
+                isDraggingAny: true,
+                isHovered: false,
+                suppressHoverTooltips: true,
+                mergeBadgeHint: "Drop to add"
+            ),
+            "Drop to add",
+            "drag-merge hint still displays when dragging onto a folder"
+        )
+
+        print("PASS [15/15]: unified badge center, multi-source fallback, per-app policies, stale Dock sync, Mission Control yield & popover tooltip guard")
     }
 
     print("ALL REGRESSION CHECKS PASSED!")

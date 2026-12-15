@@ -61,7 +61,7 @@ final class AdditionalDocks {
         panel.isOpaque = false
         panel.level = .floating
         panel.ignoresMouseEvents = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         return panel
     }
 }

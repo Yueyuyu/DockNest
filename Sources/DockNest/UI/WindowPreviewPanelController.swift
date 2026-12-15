@@ -211,6 +211,7 @@ final class WindowPreviewPanelController: NSObject {
 
     var isVisible: Bool { panel.isVisible }
     var isPointerInside: Bool { state.isPointerInside }
+    var onVisibilityChanged: ((Bool) -> Void)?
 
     init(store: DockNestStore) {
         self.store = store
@@ -225,10 +226,10 @@ final class WindowPreviewPanelController: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .floating
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let root = WindowPreviewPopoverView(
             store: store,
@@ -279,6 +280,7 @@ final class WindowPreviewPanelController: NSObject {
         state.items = baseItems
         positionPanel(anchorX: anchorX, dockTopY: dockTopY, itemCount: baseItems.count, screen: screen)
         panel.orderFrontRegardless()
+        onVisibilityChanged?(true)
 
         fetchTask?.cancel()
         fetchTask = Task { [weak self] in
@@ -337,6 +339,7 @@ final class WindowPreviewPanelController: NSObject {
         currentBundleID = nil
         state.isPointerInside = false
         panel.orderOut(nil)
+        onVisibilityChanged?(false)
     }
 
     private func positionPanel(anchorX: CGFloat, dockTopY: CGFloat, itemCount: Int, screen: NSScreen?) {
