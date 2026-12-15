@@ -1,6 +1,6 @@
 cask "docknest" do
-  version "0.5.1"
-  sha256 "1452b21a67b6bcbee1f2d006b96e474e004892372278d68b6e7d6f194c7e3707"
+  version "0.6.0"
+  sha256 "aadb0dfa9f075157c7b21c94bd2b95dd762d9569dd54d40809a233a28ce2a656"
 
   url "https://github.com/Yueyuyu/DockNest/releases/download/v#{version}/DockNest-#{version}-universal.dmg"
   name "DockNest"
