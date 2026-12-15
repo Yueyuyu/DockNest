@@ -373,6 +373,91 @@ struct GlobalHotKeyShortcut: Codable, Equatable {
     }
 }
 
+struct AppBadgePreference: Codable, Equatable, Sendable {
+    var showBadge: Bool
+    var bounceOnNewBadge: Bool
+    var includeInUnreadJump: Bool
+
+    static let `default` = AppBadgePreference(
+        showBadge: true,
+        bounceOnNewBadge: true,
+        includeInUnreadJump: true
+    )
+
+    var isDefault: Bool {
+        self == .default
+    }
+
+    init(
+        showBadge: Bool = true,
+        bounceOnNewBadge: Bool = true,
+        includeInUnreadJump: Bool = true
+    ) {
+        self.showBadge = showBadge
+        self.bounceOnNewBadge = bounceOnNewBadge
+        self.includeInUnreadJump = includeInUnreadJump
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case showBadge
+        case bounceOnNewBadge
+        case includeInUnreadJump
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.showBadge = (try? c.decode(Bool.self, forKey: .showBadge)) ?? true
+        self.bounceOnNewBadge = (try? c.decode(Bool.self, forKey: .bounceOnNewBadge)) ?? true
+        self.includeInUnreadJump = (try? c.decode(Bool.self, forKey: .includeInUnreadJump)) ?? true
+    }
+}
+
+enum BadgeReadSource: String, Codable, Equatable, Sendable {
+    case dockAX
+    case menuBarTitle
+    case windowTitle
+    case demo
+    case none
+}
+
+struct AppBadgeDiagnostic: Identifiable, Equatable {
+    var id: String { bundleIdentifier.lowercased() }
+    let bundleIdentifier: String
+    let name: String
+    let appPath: String
+    let folderIDs: [String]
+    let folderNames: [String]
+    let isRunning: Bool
+    let rawBadgeLabel: String?
+    let badgeSource: BadgeReadSource
+    let launchedBeforeDockRestart: Bool
+    let preference: AppBadgePreference
+
+    var hasRawUnread: Bool {
+        let parsed = BadgeParser.parse(rawBadgeLabel)
+        return parsed.count > 0 || parsed.hasDot
+    }
+
+    var needsRelaunchSync: Bool {
+        isRunning && launchedBeforeDockRestart && !hasRawUnread
+    }
+}
+
+private struct DynamicCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int?
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        self.intValue = nil
+    }
+
+    init?(intValue: Int) {
+        self.stringValue = "\(intValue)"
+        self.intValue = intValue
+    }
+}
+
 struct DockNestAppConfig: Codable, Equatable {
     var hasCompletedOnboarding: Bool
     var showCustomDock: Bool
@@ -405,6 +490,8 @@ struct DockNestAppConfig: Codable, Equatable {
     var folders: [FolderGroupConfig]
     /// Custom unified order for folders ("folder:<id>") and pinned apps ("app:<bundleID>") on the main Dock bar.
     var dockItemOrder: [String]
+    /// Per-app badge preferences keyed by lowercased bundleIdentifier.
+    var appBadgePreferences: [String: AppBadgePreference] = [:]
     var workspace = DockWorkspace()
 
     private enum CodingKeys: String, CodingKey {
@@ -439,6 +526,7 @@ struct DockNestAppConfig: Codable, Equatable {
         case folders
         case workspace
         case dockItemOrder
+        case appBadgePreferences
     }
 
     init(
@@ -471,7 +559,8 @@ struct DockNestAppConfig: Codable, Equatable {
         pollIntervalSeconds: Double,
         language: AppLanguage,
         folders: [FolderGroupConfig],
-        dockItemOrder: [String]
+        dockItemOrder: [String],
+        appBadgePreferences: [String: AppBadgePreference] = [:]
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.showCustomDock = showCustomDock
@@ -503,6 +592,17 @@ struct DockNestAppConfig: Codable, Equatable {
         self.language = language
         self.folders = folders
         self.dockItemOrder = dockItemOrder
+        self.appBadgePreferences = Self.normalizeBadgePreferences(appBadgePreferences)
+    }
+
+    static func normalizeBadgePreferences(_ raw: [String: AppBadgePreference]) -> [String: AppBadgePreference] {
+        var result: [String: AppBadgePreference] = [:]
+        for (key, value) in raw {
+            let norm = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !norm.isEmpty, !value.isDefault else { continue }
+            result[norm] = value
+        }
+        return result
     }
 
     /// Resilient per-field decoding: unknown enum values (e.g. dockSurfaceTint / popoverSurfaceTint / language / glassTheme / visibility / display)
@@ -602,6 +702,24 @@ struct DockNestAppConfig: Codable, Equatable {
             self.dockItemOrder = parsed
         } else {
             self.dockItemOrder = []
+        }
+
+        if c.contains(.appBadgePreferences), (try? c.decodeNil(forKey: .appBadgePreferences)) != true {
+            if let direct = try? c.decode([String: AppBadgePreference].self, forKey: .appBadgePreferences) {
+                self.appBadgePreferences = Self.normalizeBadgePreferences(direct)
+            } else if let nested = try? c.nestedContainer(keyedBy: DynamicCodingKey.self, forKey: .appBadgePreferences) {
+                var parsed: [String: AppBadgePreference] = [:]
+                for key in nested.allKeys {
+                    if let pref = try? nested.decode(AppBadgePreference.self, forKey: key) {
+                        parsed[key.stringValue] = pref
+                    }
+                }
+                self.appBadgePreferences = Self.normalizeBadgePreferences(parsed)
+            } else {
+                self.appBadgePreferences = [:]
+            }
+        } else {
+            self.appBadgePreferences = [:]
         }
     }
 

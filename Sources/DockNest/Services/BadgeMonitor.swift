@@ -7,8 +7,125 @@ import UniformTypeIdentifiers
 struct DockBadgeSnapshot: Equatable, Sendable {
     let byBundleID: [String: String]
     let byTitle: [String: String]
+    let byAppPath: [String: String]
+    let sourceByBundleID: [String: BadgeReadSource]
+    let sourceByTitle: [String: BadgeReadSource]
+    let sourceByAppPath: [String: BadgeReadSource]
+    let dockLaunchDate: Date?
+
+    init(
+        byBundleID: [String: String],
+        byTitle: [String: String],
+        byAppPath: [String: String] = [:],
+        sourceByBundleID: [String: BadgeReadSource] = [:],
+        sourceByTitle: [String: BadgeReadSource] = [:],
+        sourceByAppPath: [String: BadgeReadSource] = [:],
+        dockLaunchDate: Date? = nil
+    ) {
+        var normIDs: [String: String] = [:]
+        var normIDSources: [String: BadgeReadSource] = [:]
+        for (k, v) in byBundleID {
+            let nk = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !nk.isEmpty else { continue }
+            normIDs[nk] = v
+            normIDSources[nk] = sourceByBundleID[k] ?? sourceByBundleID[nk] ?? .dockAX
+        }
+
+        var normTitles: [String: String] = [:]
+        var normTitleSources: [String: BadgeReadSource] = [:]
+        for (k, v) in byTitle {
+            let nk = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !nk.isEmpty else { continue }
+            normTitles[nk] = v
+            normTitleSources[nk] = sourceByTitle[k] ?? sourceByTitle[nk] ?? .dockAX
+        }
+
+        var normPaths: [String: String] = [:]
+        var normPathSources: [String: BadgeReadSource] = [:]
+        for (k, v) in byAppPath {
+            let nk = URL(fileURLWithPath: k).standardizedFileURL.path
+            guard !nk.isEmpty else { continue }
+            normPaths[nk] = v
+            normPathSources[nk] = sourceByAppPath[k] ?? sourceByAppPath[nk] ?? .dockAX
+        }
+
+        self.byBundleID = normIDs
+        self.byTitle = normTitles
+        self.byAppPath = normPaths
+        self.sourceByBundleID = normIDSources
+        self.sourceByTitle = normTitleSources
+        self.sourceByAppPath = normPathSources
+        self.dockLaunchDate = dockLaunchDate
+    }
+
+    func resolveMatch(
+        bundleIdentifier: String,
+        appPath: String,
+        candidateNames: [String]
+    ) -> (label: String, source: BadgeReadSource)? {
+        let normID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !normID.isEmpty, let label = byBundleID[normID] {
+            return (label, sourceByBundleID[normID] ?? .dockAX)
+        }
+        if !appPath.isEmpty {
+            let stdPath = URL(fileURLWithPath: appPath).standardizedFileURL.path
+            if let label = byAppPath[stdPath] {
+                return (label, sourceByAppPath[stdPath] ?? .dockAX)
+            }
+        }
+        for name in candidateNames {
+            let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !key.isEmpty, let label = byTitle[key] {
+                return (label, sourceByTitle[key] ?? .dockAX)
+            }
+        }
+        return nil
+    }
+
+    func mergingFallback(_ fallback: DockBadgeSnapshot) -> DockBadgeSnapshot {
+        guard !fallback.byBundleID.isEmpty || !fallback.byAppPath.isEmpty || !fallback.byTitle.isEmpty else {
+            return self
+        }
+        var mergedIDs = byBundleID
+        var mergedIDSources = sourceByBundleID
+        for (k, v) in fallback.byBundleID where mergedIDs[k] == nil {
+            mergedIDs[k] = v
+            mergedIDSources[k] = fallback.sourceByBundleID[k] ?? .windowTitle
+        }
+
+        var mergedPaths = byAppPath
+        var mergedPathSources = sourceByAppPath
+        for (k, v) in fallback.byAppPath where mergedPaths[k] == nil {
+            mergedPaths[k] = v
+            mergedPathSources[k] = fallback.sourceByAppPath[k] ?? .windowTitle
+        }
+
+        var mergedTitles = byTitle
+        var mergedTitleSources = sourceByTitle
+        for (k, v) in fallback.byTitle where mergedTitles[k] == nil {
+            mergedTitles[k] = v
+            mergedTitleSources[k] = fallback.sourceByTitle[k] ?? .windowTitle
+        }
+
+        return DockBadgeSnapshot(
+            byBundleID: mergedIDs,
+            byTitle: mergedTitles,
+            byAppPath: mergedPaths,
+            sourceByBundleID: mergedIDSources,
+            sourceByTitle: mergedTitleSources,
+            sourceByAppPath: mergedPathSources,
+            dockLaunchDate: dockLaunchDate ?? fallback.dockLaunchDate
+        )
+    }
 
     static let empty = DockBadgeSnapshot(byBundleID: [:], byTitle: [:])
+}
+
+struct BadgeFallbackTarget: Equatable, Sendable {
+    let bundleIdentifier: String
+    let appPath: String
+    let candidateNames: [String]
+    let processIdentifier: pid_t
 }
 
 enum DockBadgeReadResult: Equatable, Sendable {
@@ -20,12 +137,50 @@ struct RunningAppInfo: Equatable, Sendable {
     let bundleIdentifier: String
     let bundleURL: URL?
     let localizedName: String?
+    let launchDate: Date?
+    let processIdentifier: pid_t?
+
+    init(
+        bundleIdentifier: String,
+        bundleURL: URL?,
+        localizedName: String?,
+        launchDate: Date? = nil,
+        processIdentifier: pid_t? = nil
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        self.bundleURL = bundleURL
+        self.localizedName = localizedName
+        self.launchDate = launchDate
+        self.processIdentifier = processIdentifier
+    }
+}
+
+private final class BundleAliasCache: @unchecked Sendable {
+    static let shared = BundleAliasCache()
+    private let lock = NSLock()
+    private var storage: [String: [String]] = [:]
+
+    func names(forStandardizedPath stdPath: String, compute: () -> [String]) -> [String] {
+        lock.lock()
+        if let existing = storage[stdPath] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
+        let discovered = compute()
+        lock.lock()
+        storage[stdPath] = discovered
+        lock.unlock()
+        return discovered
+    }
 }
 
 @MainActor
 final class DockNestStore: ObservableObject {
     typealias TrustChecker = @Sendable () -> Bool
     typealias BadgeReader = @Sendable () -> DockBadgeReadResult
+    typealias FallbackBadgeReader = @Sendable ([BadgeFallbackTarget]) -> DockBadgeSnapshot
     typealias PinnedPathsReader = @Sendable () -> [String]
     typealias RunningAppsProvider = @MainActor () -> [RunningAppInfo]
     typealias NativeAutohideReader = @Sendable () -> Bool?
@@ -33,6 +188,7 @@ final class DockNestStore: ObservableObject {
     @Published var config: DockNestAppConfig
     @Published var selectedFolderID: String?
     @Published var trackedAppsByFolder: [String: [TrackedApp]] = [:]
+    @Published var appBadgeDiagnostics: [AppBadgeDiagnostic] = []
     @Published var registrationStatus = ""
     @Published private(set) var canUndoLayout = false
     @Published private(set) var showUndo = false
@@ -49,7 +205,19 @@ final class DockNestStore: ObservableObject {
     @Published var launchAtLogin: Bool = LaunchAtLoginManager.isEnabled
     @Published var launchAtLoginStatus: LaunchAtLoginStatus = LaunchAtLoginManager.status
     @Published var updateOutcome: UpdateCheckOutcome = .idle
-    @Published var lastActionMessage: String?
+    @Published var lastActionMessage: String? {
+        didSet {
+            toastClearTimer?.cancel()
+            toastClearTimer = nil
+            guard lastActionMessage != nil else { return }
+            let work = DispatchWorkItem { [weak self] in
+                self?.lastActionMessage = nil
+            }
+            toastClearTimer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
+        }
+    }
+    private var toastClearTimer: DispatchWorkItem?
     @Published private(set) var launchFailure: String?
     private var launchFailureTimer: DispatchWorkItem?
     @Published var corruptedConfigURL: URL?
@@ -70,18 +238,20 @@ final class DockNestStore: ObservableObject {
     private let configFileURL: URL
     private let trustChecker: TrustChecker
     private let badgeReader: BadgeReader
+    private let fallbackBadgeReader: FallbackBadgeReader
     private let pinnedPathsReader: PinnedPathsReader
     private let runningAppsProvider: RunningAppsProvider
     private let nativeAutohideReader: NativeAutohideReader
     private let suggestedFoldersProvider: (L10n) -> [FolderGroupConfig]
 
     private var demoCounts: [String: Int] = [:]
-    private var previousTotalUnreadByFolder: [String: Int] = [:]
+    private var previousBounceEligibleUnreadByFolder: [String: Int] = [:]
     private var previousUnreadByBundleID: [String: Int] = [:]
     private var unreadUpdatedAtByBundleID: [String: Date] = [:]
     private var unreadUpdateSequence: Int = 0
     private var unreadSequenceByBundleID: [String: Int] = [:]
     private var lastValidDockSnapshot: DockBadgeSnapshot = .empty
+    private var lastKnownDockLaunchDate: Date?
     private var lastKnownPinnedPaths: [String] = []
     private var seededDefaultFolderIDOnMissingConfig: String?
     private var isConfigSaveLockedForCorruption: Bool = false
@@ -99,6 +269,7 @@ final class DockNestStore: ObservableObject {
         autoStartPolling: Bool = true,
         trustChecker: @escaping TrustChecker = { AXIsProcessTrusted() },
         badgeReader: @escaping BadgeReader = { DockNestStore.readDockBadges() },
+        fallbackBadgeReader: @escaping FallbackBadgeReader = { DockNestStore.readFallbackBadges(for: $0) },
         pinnedPathsReader: @escaping PinnedPathsReader = { DockPersistenceManager.orderedPinnedAppPaths() },
         runningAppsProvider: @escaping RunningAppsProvider = { DockNestStore.systemRunningApps() },
         nativeAutohideReader: @escaping NativeAutohideReader = { NativeDockTakeoverManager.isNativeDockAutohideEnabled() },
@@ -107,6 +278,7 @@ final class DockNestStore: ObservableObject {
         self.configFileURL = configFileURL
         self.trustChecker = trustChecker
         self.badgeReader = badgeReader
+        self.fallbackBadgeReader = fallbackBadgeReader
         self.pinnedPathsReader = pinnedPathsReader
         self.runningAppsProvider = runningAppsProvider
         self.nativeAutohideReader = nativeAutohideReader
@@ -284,12 +456,28 @@ final class DockNestStore: ObservableObject {
 
         let checkTrust = trustChecker
         let readBadges = badgeReader
+        let readFallbacks = fallbackBadgeReader
         let readPinned = pinnedPathsReader
         let readAutohide = nativeAutohideReader
+        let fallbackTargets = buildFallbackTargets(runningApps: runningAppsProvider())
 
         Self.pollQueue.async { [weak self] in
             let trusted = checkTrust()
-            let badgeResult: DockBadgeReadResult = trusted ? readBadges() : .failed
+            let dockLaunch = DockNestStore.currentDockLaunchDate()
+            var badgeResult: DockBadgeReadResult = trusted ? readBadges() : .failed
+            if trusted, case .success(let primary) = badgeResult, !fallbackTargets.isEmpty {
+                let missingTargets = fallbackTargets.filter { target in
+                    primary.resolveMatch(
+                        bundleIdentifier: target.bundleIdentifier,
+                        appPath: target.appPath,
+                        candidateNames: target.candidateNames
+                    ) == nil
+                }
+                if !missingTargets.isEmpty {
+                    let fallback = readFallbacks(missingTargets)
+                    badgeResult = .success(primary.mergingFallback(fallback))
+                }
+            }
             let pinnedPaths = readPinned()
             let liveAutohide = readAutohide()
 
@@ -300,7 +488,8 @@ final class DockNestStore: ObservableObject {
                     badgeResult: badgeResult,
                     nativePinnedPaths: pinnedPaths,
                     runningApps: self.runningAppsProvider(),
-                    liveNativeAutohide: liveAutohide
+                    liveNativeAutohide: liveAutohide,
+                    dockLaunchDate: dockLaunch
                 )
                 self.isPollInFlight = false
                 if self.pendingRefreshRequested {
@@ -311,13 +500,50 @@ final class DockNestStore: ObservableObject {
         }
     }
 
+    private func buildFallbackTargets(runningApps: [RunningAppInfo]) -> [BadgeFallbackTarget] {
+        var runningByLowerID: [String: RunningAppInfo] = [:]
+        for app in runningApps {
+            let key = app.bundleIdentifier.lowercased()
+            if runningByLowerID[key] == nil {
+                runningByLowerID[key] = app
+            }
+        }
+        var seen = Set<String>()
+        var targets: [BadgeFallbackTarget] = []
+        for folder in config.folders {
+            for entry in folder.apps {
+                let lowerID = entry.bundleIdentifier.lowercased()
+                guard seen.insert(lowerID).inserted,
+                      let running = runningByLowerID[lowerID],
+                      let pid = running.processIdentifier else {
+                    continue
+                }
+                let names = Self.candidateAppNames(
+                    entryName: entry.name,
+                    appPath: entry.appPath,
+                    runningLocalizedName: running.localizedName
+                )
+                targets.append(
+                    BadgeFallbackTarget(
+                        bundleIdentifier: entry.bundleIdentifier,
+                        appPath: entry.appPath,
+                        candidateNames: names,
+                        processIdentifier: pid
+                    )
+                )
+            }
+        }
+        return targets
+    }
+
     /// Deterministic state update entry point (used both by background polling and isolated regression tests).
     func applyPollResult(
         trusted: Bool,
         badgeResult: DockBadgeReadResult,
         nativePinnedPaths: [String],
         runningApps: [RunningAppInfo],
-        liveNativeAutohide: Bool? = nil
+        liveNativeAutohide: Bool? = nil,
+        dockLaunchDate: Date? = nil
     ) {
         if !isTransitioningTakeover && config.takeoverNativeDock {
             if liveNativeAutohide == false || !NativeDockTakeoverManager.isTakeoverActive {
@@ -348,22 +574,28 @@ final class DockNestStore: ObservableObject {
             }
         }
 
+        if let resolvedDockLaunch = effectiveSnapshot.dockLaunchDate ?? dockLaunchDate {
+            lastKnownDockLaunchDate = resolvedDockLaunch
+        }
+
         lastKnownPinnedPaths = nativePinnedPaths
         rebuildDerivedState(
             dockData: effectiveSnapshot,
             nativePinnedPaths: nativePinnedPaths,
             runningApps: runningApps,
-            allowBounce: true
+            allowBounce: true,
+            dockLaunchDate: effectiveSnapshot.dockLaunchDate ?? dockLaunchDate ?? lastKnownDockLaunchDate
         )
     }
 
-    private func rebuildDerivedStateSync() {
+    private func rebuildDerivedStateSync(allowBounce: Bool = true) {
         let dockData = isAccessibilityGranted ? lastValidDockSnapshot : .empty
         rebuildDerivedState(
             dockData: dockData,
             nativePinnedPaths: lastKnownPinnedPaths,
             runningApps: runningAppsProvider(),
-            allowBounce: true
+            allowBounce: allowBounce,
+            dockLaunchDate: dockData.dockLaunchDate ?? lastKnownDockLaunchDate
         )
     }
 
@@ -371,28 +603,85 @@ final class DockNestStore: ObservableObject {
         dockData: DockBadgeSnapshot,
         nativePinnedPaths: [String],
         runningApps: [RunningAppInfo],
-        allowBounce: Bool
+        allowBounce: Bool,
+        dockLaunchDate: Date? = nil
     ) {
-        let runningBundleIDs = Set(runningApps.map { $0.bundleIdentifier })
+        var runningByLowerID: [String: RunningAppInfo] = [:]
+        for app in runningApps {
+            let key = app.bundleIdentifier.lowercased()
+            if runningByLowerID[key] == nil {
+                runningByLowerID[key] = app
+            }
+        }
+        let effectiveDockLaunchDate = dockData.dockLaunchDate ?? dockLaunchDate
 
-        // 1. Update every folder's child apps + live unread counts
-        var groupedBundleIDs = Set<String>()
+        // 1. Update every folder's child apps + live unread counts + unified diagnostics
+        var groupedLowerBundleIDs = Set<String>()
         var nextFolderMap: [String: [TrackedApp]] = [:]
+        var diagOrder: [String] = []
+        var diagBuilders: [String: (entry: StoredAppEntry, folderIDs: [String], folderNames: [String], isRunning: Bool, rawLabel: String?, source: BadgeReadSource, launchedBeforeDockRestart: Bool, pref: AppBadgePreference)] = [:]
 
         for folder in config.folders {
             var list: [TrackedApp] = []
+            var bounceEligibleTotal = 0
+
             for entry in folder.apps {
-                groupedBundleIDs.insert(entry.bundleIdentifier)
-                let isRunning = runningBundleIDs.contains(entry.bundleIdentifier)
+                let lowerID = entry.bundleIdentifier.lowercased()
+                groupedLowerBundleIDs.insert(lowerID)
+                let runningInfo = runningByLowerID[lowerID]
+                let isRunning = runningInfo != nil
+                let pref = appBadgePreference(for: entry.bundleIdentifier)
+                let candidateNames = Self.candidateAppNames(
+                    entryName: entry.name,
+                    appPath: entry.appPath,
+                    runningLocalizedName: runningInfo?.localizedName
+                )
+
                 let rawLabel: String?
+                let source: BadgeReadSource
                 if isDemoMode {
                     let simulated = demoCounts[entry.bundleIdentifier] ?? 0
                     rawLabel = simulated > 0 ? "\(simulated)" : nil
+                    source = rawLabel != nil ? .demo : .none
+                } else if let match = dockData.resolveMatch(
+                    bundleIdentifier: entry.bundleIdentifier,
+                    appPath: entry.appPath,
+                    candidateNames: candidateNames
+                ) {
+                    rawLabel = match.label
+                    source = match.source
                 } else {
-                    rawLabel = dockData.byBundleID[entry.bundleIdentifier]
-                        ?? dockData.byTitle[entry.name.lowercased()]
+                    rawLabel = nil
+                    source = .none
                 }
-                let parsed = BadgeParser.parse(rawLabel)
+
+                let launchedBeforeDockRestart = isRunning && Self.isLaunchedBeforeDockRestart(
+                    appLaunchDate: runningInfo?.launchDate,
+                    dockLaunchDate: effectiveDockLaunchDate
+                )
+
+                if var existing = diagBuilders[lowerID] {
+                    if !existing.folderIDs.contains(folder.id) {
+                        existing.folderIDs.append(folder.id)
+                        existing.folderNames.append(folder.name)
+                    }
+                    diagBuilders[lowerID] = existing
+                } else {
+                    diagOrder.append(lowerID)
+                    diagBuilders[lowerID] = (
+                        entry: entry,
+                        folderIDs: [folder.id],
+                        folderNames: [folder.name],
+                        isRunning: isRunning,
+                        rawLabel: rawLabel,
+                        source: source,
+                        launchedBeforeDockRestart: launchedBeforeDockRestart,
+                        pref: pref
+                    )
+                }
+
+                let visibleRawLabel = pref.showBadge ? rawLabel : nil
+                let parsed = BadgeParser.parse(visibleRawLabel)
                 let effectiveScore = parsed.count > 0 ? parsed.count : (parsed.hasDot ? 1 : 0)
                 let prevAppScore = previousUnreadByBundleID[entry.bundleIdentifier] ?? 0
                 if effectiveScore > 0 {
@@ -406,6 +695,10 @@ final class DockNestStore: ObservableObject {
                     unreadUpdatedAtByBundleID.removeValue(forKey: entry.bundleIdentifier)
                 }
                 previousUnreadByBundleID[entry.bundleIdentifier] = effectiveScore
+
+                if pref.showBadge && pref.bounceOnNewBadge {
+                    bounceEligibleTotal += effectiveScore
+                }
 
                 list.append(
                     TrackedApp(
@@ -421,16 +714,34 @@ final class DockNestStore: ObservableObject {
             }
             nextFolderMap[folder.id] = list
 
-            // Trigger gentle visual bounce animation on our Liquid Glass Dock when unread genuinely increases
-            // (respecting folder bounce setting AND active Focus Profile mute/hide rules).
-            let currentTotal = list.reduce(0) { $0 + $1.unreadCount } + (list.contains(where: { $0.hasUnreadDot }) ? 1 : 0)
-            let prevTotal = previousTotalUnreadByFolder[folder.id] ?? currentTotal
+            // Trigger gentle visual bounce animation on our Liquid Glass Dock when bounce-eligible unread increases
+            // (respecting folder bounce setting, per-app badge/bounce settings, AND active Focus Profile mute/hide rules).
+            let prevBounceTotal = previousBounceEligibleUnreadByFolder[folder.id] ?? bounceEligibleTotal
             let hiddenByProfile = activeProfile?.hiddenFolderIDs.contains(folder.id) ?? false
             let muted = isFolderMuted(folder.id)
-            if allowBounce && !hiddenByProfile && !muted && currentTotal > prevTotal {
+            if allowBounce && !hiddenByProfile && !muted && bounceEligibleTotal > prevBounceTotal {
                 triggerFolderBounce(folder.id)
             }
-            previousTotalUnreadByFolder[folder.id] = currentTotal
+            previousBounceEligibleUnreadByFolder[folder.id] = bounceEligibleTotal
+        }
+
+        let nextDiagnostics: [AppBadgeDiagnostic] = diagOrder.compactMap { lowerID in
+            guard let item = diagBuilders[lowerID] else { return nil }
+            return AppBadgeDiagnostic(
+                bundleIdentifier: item.entry.bundleIdentifier,
+                name: item.entry.name,
+                appPath: item.entry.appPath,
+                folderIDs: item.folderIDs,
+                folderNames: item.folderNames,
+                isRunning: item.isRunning,
+                rawBadgeLabel: item.rawLabel,
+                badgeSource: item.source,
+                launchedBeforeDockRestart: item.launchedBeforeDockRestart,
+                preference: item.pref
+            )
+        }
+        if appBadgeDiagnostics != nextDiagnostics {
+            appBadgeDiagnostics = nextDiagnostics
         }
 
         if trackedAppsByFolder != nextFolderMap {
@@ -441,7 +752,7 @@ final class DockNestStore: ObservableObject {
         // 2. Build Liquid Glass Dock's pinned apps (read-only mirror of native Dock persistent-apps,
         //    automatically HIDING all apps that belong to any DockNest folder!)
         var pinnedItems: [DockAppItem] = []
-        var shownBundleIDs = Set<String>(["com.apple.finder"])
+        var shownLowerBundleIDs = Set<String>(["com.apple.finder"])
 
         for path in nativePinnedPaths {
             guard FileManager.default.fileExists(atPath: path) else { continue }
@@ -450,16 +761,27 @@ final class DockNestStore: ObservableObject {
                   let bid = bundle.bundleIdentifier,
                   !bid.isEmpty,
                   !bid.hasPrefix("dev.docknest."),
-                  !bid.hasPrefix("dev.badgefolder."),
-                  !groupedBundleIDs.contains(bid),
-                  !shownBundleIDs.contains(bid) else {
+                  !bid.hasPrefix("dev.badgefolder.") else {
                 continue
             }
-            shownBundleIDs.insert(bid)
+            let lowerID = bid.lowercased()
+            guard !groupedLowerBundleIDs.contains(lowerID),
+                  !shownLowerBundleIDs.contains(lowerID) else {
+                continue
+            }
+            shownLowerBundleIDs.insert(lowerID)
 
             let rawName = url.deletingPathExtension().lastPathComponent
             let name = AppCatalog.localizedAppName(for: url, bundle: bundle, fallback: rawName)
-            let rawLabel = dockData.byBundleID[bid] ?? dockData.byTitle[name.lowercased()]
+            let runningInfo = runningByLowerID[lowerID]
+            let pref = appBadgePreference(for: bid)
+            let rawLabel: String? = pref.showBadge
+                ? dockData.resolveMatch(
+                    bundleIdentifier: bid,
+                    appPath: path,
+                    candidateNames: Self.candidateAppNames(entryName: name, appPath: path, runningLocalizedName: runningInfo?.localizedName)
+                )?.label
+                : nil
             let parsed = BadgeParser.parse(rawLabel)
             let badgeText: String? = parsed.count > 0
                 ? (parsed.count > 99 ? "99+" : "\(parsed.count)")
@@ -471,7 +793,7 @@ final class DockNestStore: ObservableObject {
                     name: name,
                     appPath: path,
                     isPinned: true,
-                    isRunning: runningBundleIDs.contains(bid),
+                    isRunning: runningInfo != nil,
                     badgeText: badgeText,
                     hasAnyUnread: parsed.count > 0 || parsed.hasDot
                 )
@@ -482,21 +804,29 @@ final class DockNestStore: ObservableObject {
         var runningItems: [DockAppItem] = []
         for app in runningApps {
             let bid = app.bundleIdentifier
+            let lowerID = bid.lowercased()
             guard !bid.isEmpty,
                   !bid.hasPrefix("dev.docknest."),
                   !bid.hasPrefix("dev.badgefolder."),
-                  !groupedBundleIDs.contains(bid),
-                  !shownBundleIDs.contains(bid),
+                  !groupedLowerBundleIDs.contains(lowerID),
+                  !shownLowerBundleIDs.contains(lowerID),
                   let url = app.bundleURL else {
                 continue
             }
-            shownBundleIDs.insert(bid)
+            shownLowerBundleIDs.insert(lowerID)
 
             let path = url.standardizedFileURL.path
             let bundle = Bundle(url: url)
             let rawName = url.deletingPathExtension().lastPathComponent
             let name = bundle.map { AppCatalog.localizedAppName(for: url, bundle: $0, fallback: rawName) } ?? (app.localizedName ?? rawName)
-            let rawLabel = dockData.byBundleID[bid] ?? dockData.byTitle[name.lowercased()]
+            let pref = appBadgePreference(for: bid)
+            let rawLabel: String? = pref.showBadge
+                ? dockData.resolveMatch(
+                    bundleIdentifier: bid,
+                    appPath: path,
+                    candidateNames: Self.candidateAppNames(entryName: name, appPath: path, runningLocalizedName: app.localizedName)
+                )?.label
+                : nil
             let parsed = BadgeParser.parse(rawLabel)
             let badgeText: String? = parsed.count > 0
                 ? (parsed.count > 99 ? "99+" : "\(parsed.count)")
@@ -1007,6 +1337,110 @@ final class DockNestStore: ObservableObject {
         rebuildDerivedStateSync()
     }
 
+    // MARK: - Per-App Badge Preferences & Notification Diagnostics
+
+    func appBadgePreference(for bundleIdentifier: String) -> AppBadgePreference {
+        let key = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return config.appBadgePreferences[key] ?? .default
+    }
+
+    func setAppBadgePreference(_ preference: AppBadgePreference, for bundleIdentifier: String) {
+        let key = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return }
+        if preference.isDefault {
+            config.appBadgePreferences.removeValue(forKey: key)
+        } else {
+            config.appBadgePreferences[key] = preference
+        }
+        saveConfig()
+        rebuildDerivedStateSync(allowBounce: false)
+        onMenuBarStateChanged?()
+    }
+
+    var hasCustomAppBadgePreferences: Bool {
+        !config.appBadgePreferences.isEmpty
+    }
+
+    var appsNeedingRelaunchSyncCount: Int {
+        appBadgeDiagnostics.filter(\.needsRelaunchSync).count
+    }
+
+    func resetAppBadgePreferences() {
+        guard !config.appBadgePreferences.isEmpty else { return }
+        config.appBadgePreferences = [:]
+        saveConfig()
+        rebuildDerivedStateSync(allowBounce: false)
+        onMenuBarStateChanged?()
+        lastActionMessage = l10n.toastBadgePrefsReset
+    }
+
+    nonisolated static func notificationSettingsURL(bundleIdentifier: String?) -> URL {
+        let base = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        guard let raw = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return URL(string: base)!
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+")
+        let encoded = raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+        return URL(string: "\(base)?id=\(encoded)") ?? URL(string: base)!
+    }
+
+    func openSystemNotificationSettings(bundleIdentifier: String? = nil) {
+        let url = Self.notificationSettingsURL(bundleIdentifier: bundleIdentifier)
+        NSWorkspace.shared.open(url)
+    }
+
+    func relaunchApp(bundleIdentifier: String, appPath: String) {
+        let fallbackName = URL(fileURLWithPath: appPath).deletingPathExtension().lastPathComponent
+        let displayName = appBadgeDiagnostics.first(where: { $0.bundleIdentifier.caseInsensitiveCompare(bundleIdentifier) == .orderedSame })?.name ?? fallbackName
+        guard let target = AppCatalog.launchURL(bundleID: bundleIdentifier, path: appPath, alternatives: {
+            let running = runningAppsProvider().first { $0.bundleIdentifier.caseInsensitiveCompare(bundleIdentifier) == .orderedSame }?.bundleURL
+            return [running, NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)].compactMap { $0 }
+        }) else {
+            reportLaunchFailure(l10n.launchFailed(displayName, missing: true))
+            return
+        }
+
+        let running = NSWorkspace.shared.runningApplications.filter {
+            $0.bundleIdentifier?.caseInsensitiveCompare(bundleIdentifier) == .orderedSame
+        }
+
+        if running.isEmpty {
+            openApp(bundleID: bundleIdentifier, path: target.path, activates: false) { [weak self] in
+                guard let self else { return }
+                self.lastActionMessage = self.l10n.toastAppRelaunched(displayName)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    self?.refreshNow()
+                }
+            }
+            return
+        }
+
+        for app in running {
+            app.terminate()
+        }
+
+        Task { @MainActor [weak self] in
+            let deadline = Date().addingTimeInterval(4.0)
+            while Date() < deadline && running.contains(where: { !$0.isTerminated }) {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+            guard let self else { return }
+            if running.contains(where: { !$0.isTerminated }) {
+                self.lastActionMessage = self.l10n.toastAppRelaunchWaiting(displayName)
+                return
+            }
+            self.openApp(bundleID: bundleIdentifier, path: target.path, activates: false) { [weak self] in
+                guard let self else { return }
+                self.lastActionMessage = self.l10n.toastAppRelaunched(displayName)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.refreshNow()
+                }
+            }
+        }
+    }
+
     // MARK: - Unread Hotkey Jumping & Cycling
 
     /// Returns badged apps across visible folders sorted by most recent badge increase first.
@@ -1016,7 +1450,10 @@ final class DockNestStore: ObservableObject {
         for folder in visibleFolders {
             if !includeMuted && (config.workspace.excludedFromUnread.contains(folder.id) || activeProfile?.mutedFolderIDs.contains(folder.id) == true) { continue }
             for app in trackedApps(for: folder.id) where app.hasAnyUnread {
-                if seen.insert(app.bundleIdentifier).inserted {
+                if !includeMuted && !appBadgePreference(for: app.bundleIdentifier).includeInUnreadJump {
+                    continue
+                }
+                if seen.insert(app.bundleIdentifier.lowercased()).inserted {
                     candidates.append(app)
                 }
             }
@@ -1033,7 +1470,8 @@ final class DockNestStore: ObservableObject {
     func nextUnreadAppToActivate(frontmostBundleID: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) -> TrackedApp? {
         let ordered = orderedUnreadApps()
         guard !ordered.isEmpty else { return nil }
-        if let front = frontmostBundleID, let index = ordered.firstIndex(where: { $0.bundleIdentifier == front }) {
+        if let front = frontmostBundleID,
+           let index = ordered.firstIndex(where: { $0.bundleIdentifier.caseInsensitiveCompare(front) == .orderedSame }) {
             return ordered[(index + 1) % ordered.count]
         }
         return ordered[0]
@@ -1606,17 +2044,153 @@ final class DockNestStore: ObservableObject {
                 return RunningAppInfo(
                     bundleIdentifier: bid,
                     bundleURL: app.bundleURL,
-                    localizedName: app.localizedName
+                    localizedName: app.localizedName,
+                    launchDate: app.launchDate,
+                    processIdentifier: app.processIdentifier
                 )
             }
+    }
+
+    nonisolated static func currentDockLaunchDate() -> Date? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.launchDate
+    }
+
+    nonisolated static func isLaunchedBeforeDockRestart(
+        appLaunchDate: Date?,
+        dockLaunchDate: Date?,
+        toleranceSeconds: TimeInterval = 1.0
+    ) -> Bool {
+        guard let appLaunch = appLaunchDate, let dockLaunch = dockLaunchDate else {
+            return false
+        }
+        return appLaunch.addingTimeInterval(toleranceSeconds) < dockLaunch
+    }
+
+    nonisolated static func normalizeStatusLabel(_ raw: AnyObject?) -> String? {
+        if let text = raw as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "0" else { return nil }
+            return trimmed
+        }
+        if let num = raw as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return nil
+            }
+            let intVal = num.intValue
+            return intVal > 0 ? "\(intVal)" : nil
+        }
+        return nil
+    }
+
+    nonisolated static func extractMenuBarBadgeLabel(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed == "•" || trimmed == "●" {
+            return "•"
+        }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        guard let regex = try? NSRegularExpression(pattern: "^([1-9]\\d{0,2}\\+?)$"),
+              let match = regex.firstMatch(in: trimmed, range: range),
+              let tokenRange = Range(match.range(at: 1), in: trimmed) else {
+            return nil
+        }
+        return String(trimmed[tokenRange])
+    }
+
+    nonisolated static func extractWindowTitleBadgeLabel(_ title: String?, candidateAppNames: [String] = []) -> String? {
+        guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+
+        // 1. Leading unread indicator: "(3) App", "[12] App", "（99+） 应用"
+        if let leadingRegex = try? NSRegularExpression(pattern: "^[\\(\\[\\（]([1-9]\\d{0,2}\\+?)[\\)\\]\\）]\\s+\\S"),
+           let match = leadingRegex.firstMatch(in: trimmed, range: fullRange),
+           let tokenRange = Range(match.range(at: 1), in: trimmed) {
+            return String(trimmed[tokenRange])
+        }
+
+        // 2. Trailing unread indicator: "App (3)", "应用 (12)"
+        if let trailingRegex = try? NSRegularExpression(pattern: "^(.+?)\\s*[\\(\\[\\（]([1-9]\\d{0,2}\\+?)[\\)\\]\\）]$"),
+           let match = trailingRegex.firstMatch(in: trimmed, range: fullRange),
+           let prefixRange = Range(match.range(at: 1), in: trimmed),
+           let tokenRange = Range(match.range(at: 2), in: trimmed) {
+            let prefix = String(trimmed[prefixRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !prefix.isEmpty else { return nil }
+            let normalizedCandidates = candidateAppNames
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+            if !normalizedCandidates.isEmpty {
+                guard normalizedCandidates.contains(prefix.lowercased()) else { return nil }
+            } else {
+                // Without candidate names, reject multi-segment titles like "Project - Channel (12)"
+                if prefix.contains(" - ") || prefix.contains(" — ") || prefix.contains(" / ") {
+                    return nil
+                }
+            }
+            return String(trimmed[tokenRange])
+        }
+
+        return nil
+    }
+
+    nonisolated static func candidateAppNames(
+        entryName: String,
+        appPath: String,
+        runningLocalizedName: String? = nil
+    ) -> [String] {
+        var collected: [String] = []
+        var seen = Set<String>()
+        func add(_ raw: String?) {
+            guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return }
+            let key = s.lowercased()
+            if seen.insert(key).inserted {
+                collected.append(s)
+            }
+        }
+
+        add(entryName)
+        add(runningLocalizedName)
+
+        if !appPath.isEmpty {
+            let stdPath = URL(fileURLWithPath: appPath).standardizedFileURL.path
+            let cachedBundleNames = BundleAliasCache.shared.names(forStandardizedPath: stdPath) {
+                var discovered: [String] = []
+                let url = URL(fileURLWithPath: stdPath)
+                let baseName = url.deletingPathExtension().lastPathComponent
+                if !baseName.isEmpty { discovered.append(baseName) }
+                if let bundle = Bundle(url: url) {
+                    if let info = bundle.infoDictionary {
+                        if let v = info["CFBundleDisplayName"] as? String { discovered.append(v) }
+                        if let v = info["CFBundleName"] as? String { discovered.append(v) }
+                    }
+                    if let loc = bundle.localizedInfoDictionary {
+                        if let v = loc["CFBundleDisplayName"] as? String { discovered.append(v) }
+                        if let v = loc["CFBundleName"] as? String { discovered.append(v) }
+                    }
+                }
+                return discovered
+            }
+
+            for name in cachedBundleNames {
+                add(name)
+            }
+        }
+
+        return collected
     }
 
     nonisolated static func readDockBadges() -> DockBadgeReadResult {
         guard let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
             return .failed
         }
+        let dockLaunchDate = dockApp.launchDate
 
         let dockElement = AXUIElementCreateApplication(dockApp.processIdentifier)
+        AXUIElementSetMessagingTimeout(dockElement, 0.4)
         guard let children = copyAttribute(dockElement, attribute: kAXChildrenAttribute as String) as? [AXUIElement],
               !children.isEmpty else {
             return .failed
@@ -1624,6 +2198,10 @@ final class DockNestStore: ObservableObject {
 
         var byBundleID: [String: String] = [:]
         var byTitle: [String: String] = [:]
+        var byAppPath: [String: String] = [:]
+        var sourceByBundleID: [String: BadgeReadSource] = [:]
+        var sourceByTitle: [String: BadgeReadSource] = [:]
+        var sourceByAppPath: [String: BadgeReadSource] = [:]
         var readableListCount = 0
 
         for child in children {
@@ -1634,20 +2212,32 @@ final class DockNestStore: ObservableObject {
             readableListCount += 1
 
             for item in listItems {
-                guard let statusLabel = copyAttribute(item, attribute: "AXStatusLabel") as? String,
-                      !statusLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                guard let statusLabel = normalizeStatusLabel(copyAttribute(item, attribute: "AXStatusLabel")) else {
                     continue
                 }
 
-                if let urlValue = copyAttribute(item, attribute: "AXURL") as? URL,
-                   let bundle = Bundle(url: urlValue),
-                   let bundleID = bundle.bundleIdentifier {
-                    byBundleID[bundleID] = statusLabel
+                let rawURLObj = copyAttribute(item, attribute: "AXURL")
+                let resolvedURL: URL? = (rawURLObj as? URL) ?? (rawURLObj as? String).flatMap { URL(string: $0) }
+                if let urlValue = resolvedURL {
+                    let stdPath = urlValue.standardizedFileURL.path
+                    if !stdPath.isEmpty {
+                        byAppPath[stdPath] = statusLabel
+                        sourceByAppPath[stdPath] = .dockAX
+                    }
+                    if let bundle = Bundle(url: urlValue),
+                       let bundleID = bundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                       !bundleID.isEmpty {
+                        byBundleID[bundleID] = statusLabel
+                        sourceByBundleID[bundleID] = .dockAX
+                    }
                 }
 
-                if let title = copyAttribute(item, attribute: kAXTitleAttribute as String) as? String,
-                   !title.isEmpty {
-                    byTitle[title.lowercased()] = statusLabel
+                if let title = copyAttribute(item, attribute: kAXTitleAttribute as String) as? String {
+                    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !cleanTitle.isEmpty {
+                        byTitle[cleanTitle] = statusLabel
+                        sourceByTitle[cleanTitle] = .dockAX
+                    }
                 }
             }
         }
@@ -1656,7 +2246,74 @@ final class DockNestStore: ObservableObject {
             return .failed
         }
 
-        return .success(DockBadgeSnapshot(byBundleID: byBundleID, byTitle: byTitle))
+        return .success(
+            DockBadgeSnapshot(
+                byBundleID: byBundleID,
+                byTitle: byTitle,
+                byAppPath: byAppPath,
+                sourceByBundleID: sourceByBundleID,
+                sourceByTitle: sourceByTitle,
+                sourceByAppPath: sourceByAppPath,
+                dockLaunchDate: dockLaunchDate
+            )
+        )
+    }
+
+    nonisolated static func readFallbackBadges(for targets: [BadgeFallbackTarget]) -> DockBadgeSnapshot {
+        guard !targets.isEmpty else { return .empty }
+        var byBundleID: [String: String] = [:]
+        var sourceByBundleID: [String: BadgeReadSource] = [:]
+
+        for target in targets {
+            let normID = target.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !normID.isEmpty, target.processIdentifier > 0 else { continue }
+
+            let appElement = AXUIElementCreateApplication(target.processIdentifier)
+            AXUIElementSetMessagingTimeout(appElement, 0.15)
+
+            // Fallback 1: App's own visible status bar items (AXExtrasMenuBar)
+            if let extrasObj = copyAttribute(appElement, attribute: "AXExtrasMenuBar"),
+               CFGetTypeID(extrasObj) == AXUIElementGetTypeID() {
+                let extrasBar = extrasObj as! AXUIElement
+                if let items = copyAttribute(extrasBar, attribute: kAXChildrenAttribute as String) as? [AXUIElement] {
+                    var matchedMenuBar: String?
+                    for item in items.prefix(6) {
+                        if let status = normalizeStatusLabel(copyAttribute(item, attribute: "AXStatusLabel")) {
+                            matchedMenuBar = status
+                            break
+                        }
+                        if let title = copyAttribute(item, attribute: kAXTitleAttribute as String) as? String,
+                           let extracted = extractMenuBarBadgeLabel(title) {
+                            matchedMenuBar = extracted
+                            break
+                        }
+                    }
+                    if let matchedMenuBar {
+                        byBundleID[normID] = matchedMenuBar
+                        sourceByBundleID[normID] = .menuBarTitle
+                        continue
+                    }
+                }
+            }
+
+            // Fallback 2: Strict unread count pattern in app window titles
+            if let windows = copyAttribute(appElement, attribute: kAXWindowsAttribute as String) as? [AXUIElement] {
+                for window in windows.prefix(6) {
+                    if let title = copyAttribute(window, attribute: kAXTitleAttribute as String) as? String,
+                       let extracted = extractWindowTitleBadgeLabel(title, candidateAppNames: target.candidateNames) {
+                        byBundleID[normID] = extracted
+                        sourceByBundleID[normID] = .windowTitle
+                        break
+                    }
+                }
+            }
+        }
+
+        return DockBadgeSnapshot(
+            byBundleID: byBundleID,
+            byTitle: [:],
+            sourceByBundleID: sourceByBundleID
+        )
     }
 
     nonisolated private static func copyAttribute(_ element: AXUIElement, attribute: String) -> AnyObject? {

@@ -10,6 +10,7 @@ enum StudioActiveSection: Equatable {
 enum StudioSettingsTab: String, CaseIterable, Identifiable {
     case appearance
     case behavior
+    case notifications
     case system
 
     var id: String { rawValue }
@@ -30,6 +31,7 @@ final class StudioUIState: ObservableObject {
     @Published var isConfirmingFactoryReset: Bool = false
     @Published var pendingDeleteFolder: FolderGroupConfig? = nil
     @Published var editingProfileID: String? = nil
+    @Published var notificationsFolderFilterID: String? = nil
     let languageMenuState = LiquidPopoverToggleState()
 
     func refreshInstalledApps() {
@@ -128,17 +130,19 @@ struct StudioView: View {
                             .padding(.bottom, 10)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .top) {
+                        .overlay(alignment: .bottom) {
                             if let failure = store.launchFailure {
                                 Label(failure, systemImage: "exclamationmark.circle")
-                                    .font(.callout.weight(.medium)).padding(10)
-                                    .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
+                                    .font(.callout.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 9)
+                                    .background(.regularMaterial, in: Capsule())
+                                    .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
+                                    .padding(.bottom, 10)
+                                    .allowsHitTesting(false)
                             } else if let msg = store.lastActionMessage {
                                 toastGlassBanner(message: msg, t: t)
                                     .padding(.horizontal, 24)
-                                    .padding(.top, 4)
-                                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                                    .padding(.bottom, 10)
+                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
                         }
 
@@ -354,6 +358,7 @@ struct StudioView: View {
                         switch tab {
                         case .appearance: return t.settingsTabAppearance
                         case .behavior: return t.settingsTabBehavior
+                        case .notifications: return t.settingsTabNotifications
                         case .system: return t.settingsTabSystem
                         }
                     }()
@@ -361,9 +366,12 @@ struct StudioView: View {
                         switch tab {
                         case .appearance: return "paintpalette.fill"
                         case .behavior: return "macwindow.on.rectangle"
+                        case .notifications: return "bell.badge.fill"
                         case .system: return "gearshape.2.fill"
                         }
                     }()
+                    let showAttentionDot = (tab == .system && !store.isAccessibilityGranted)
+                        || (tab == .notifications && (!store.isAccessibilityGranted || store.appsNeedingRelaunchSyncCount > 0))
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
                             state.settingsTab = tab
@@ -377,7 +385,7 @@ struct StudioView: View {
                                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                                 .lineLimit(1)
                                 .fixedSize()
-                            if tab == .system && !store.isAccessibilityGranted {
+                            if showAttentionDot {
                                 Circle()
                                     .fill(Color.orange)
                                     .frame(width: 6, height: 6)
@@ -407,6 +415,12 @@ struct StudioView: View {
                 appearanceSettingsTab(t: t)
             case .behavior:
                 behaviorSettingsTab(t: t)
+            case .notifications:
+                BadgeNotificationSettingsView(
+                    store: store,
+                    state: state,
+                    studioPalette: studioPalette
+                )
             case .system:
                 systemSettingsTab(t: t)
             }
@@ -2510,22 +2524,36 @@ struct StudioView: View {
     }
 
     private func toastGlassBanner(message: String, t: L10n) -> some View {
-        HStack(spacing: 8) {
+        let isDark = studioPalette.isDark
+        return HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.accentColor)
             Text(message)
                 .font(.system(size: 12, weight: .medium))
-            Spacer()
+                .foregroundColor(isDark ? .white.opacity(0.95) : Color(red: 0.10, green: 0.13, blue: 0.20))
+                .lineLimit(1)
             Button(t.closeBtn) {
                 store.lastActionMessage = nil
             }
             .buttonStyle(.liquidPlain)
-            .font(.system(size: 11))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundColor(.secondary)
+            .padding(.leading, 4)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+        .padding(.vertical, 8.5)
+        .background(
+            Capsule()
+                .fill(isDark ? Color(red: 0.14, green: 0.17, blue: 0.24).opacity(0.96) : Color.white.opacity(0.96))
+                .overlay(
+                    Capsule().strokeBorder(
+                        Color.accentColor.opacity(isDark ? 0.36 : 0.28),
+                        lineWidth: 1
+                    )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.36 : 0.16), radius: 14, y: 5)
+        )
     }
 
     private func deleteConfirmationOverlay(folder: FolderGroupConfig, t: L10n) -> some View {

@@ -649,6 +649,9 @@ struct L10n {
     var settingsTabBehavior: String {
         pick("窗口与热键", "Dock & Hotkeys", "Dock とショートカット", "Dock 및 단축키")
     }
+    var settingsTabNotifications: String {
+        pick("红点与通知", "Badges & Alerts", "バッジと通知", "배지 및 알림")
+    }
     var settingsTabSystem: String {
         pick("启动与系统", "Startup & System", "起動とシステム", "시작 및 시스템")
     }
@@ -697,6 +700,159 @@ struct L10n {
             "Silent launch applies to Login Item startup only; manual open or shortcut still shows Studio.",
             "サイレント起動はログイン自動起動時のみ有効です。手動起動時は Studio を開きます。",
             "조용한 시작은 로그인 자동 실행 시에만 적용되며, 직접 실행 시에는 Studio가 열립니다."
+        )
+    }
+
+    // MARK: - Unified Badge & Notification Management Center
+
+    var badgeCenterTitle: String {
+        pick("红点与通知管理", "Badges & Notifications", "バッジと通知の管理", "배지 및 알림 관리")
+    }
+    var badgeCenterReadyPill: String {
+        pick("多源识别已就绪", "Multi-source ready", "マルチ検出準備完了", "다중 감지 준비됨")
+    }
+    var badgeCenterDegradedPill: String {
+        pick("程序坞连接重连中", "Reconnecting Dock AX", "Dock 接続を再取得中", "Dock 연결 복구 중")
+    }
+    func badgeCenterNeedSyncPill(_ count: Int) -> String {
+        pick("\(count) 项待重启同步", "\(count) need relaunch", "\(count) 件再起動推奨", "\(count)개 재실행 권장")
+    }
+    var badgeCenterRefreshBtn: String {
+        pick("刷新诊断", "Refresh", "再診断", "새로고침")
+    }
+    var badgeCenterOpenAllSystemBtn: String {
+        pick("系统通知总览", "System Alerts", "システム通知", "시스템 알림")
+    }
+    var badgeCenterResetBtn: String {
+        pick("恢复默认", "Reset", "リセット", "초기화")
+    }
+    var badgeCenterGuideBanner: String {
+        pick(
+            "若某应用有新消息却无红点，点「系统通知 ↗」确认已开启「允许通知」与「在应用程序图标上显示标记」；程序坞重启前已启动的应用可点「重启同步」。",
+            "If an app misses red dots, click System ↗ to enable Allow Notifications & Badge application icon. Apps launched before a Dock restart can use Relaunch.",
+            "未読バッジが出ない場合は「通知設定 ↗」で通知許可とアプリアイコンのバッジを確認してください。Dock 再起動前に起動したアプリは「再起動同期」で反映できます。",
+            "새 메시지 배지가 보이지 않으면 '알림 설정 ↗'에서 알림 허용과 앱 아이콘 배지를 켜세요. Dock 재시작 전에 실행된 앱은 '재실행 동기화'로 반영할 수 있습니다."
+        )
+    }
+    func badgeCenterGroupedAppsHeader(_ count: Int) -> String {
+        pick("已收纳应用（\(count)）", "Grouped Apps (\(count))", "収納アプリ（\(count)）", "폴더 내 앱 (\(count))")
+    }
+    var badgeCenterFilterAll: String {
+        pick("全部", "All", "すべて", "전체")
+    }
+    var badgeCenterEmptyState: String {
+        pick(
+            "暂未向文件夹添加应用，可在顶部文件夹页点击「添加应用」加入。",
+            "No grouped apps yet. Add apps from any folder tab above.",
+            "フォルダにアプリがまだありません。上部のフォルダタブから追加してください。",
+            "아직 폴더에 추가된 앱이 없습니다. 상단 폴더 탭에서 앱을 추가하세요."
+        )
+    }
+    var badgeToggleShow: String {
+        pick("红点", "Badge", "バッジ", "배지")
+    }
+    var badgeToggleBounce: String {
+        pick("跳动", "Bounce", "バウンス", "바운스")
+    }
+    var badgeToggleJump: String {
+        "⌥M"
+    }
+    var badgeToggleShowHelp: String {
+        pick(
+            "在坞巢文件夹封面与弹窗中展示该应用的未读红点",
+            "Show unread badge in DockNest folders & popovers",
+            "DockNest のフォルダとポップオーバーに未読バッジを表示",
+            "DockNest 폴더와 팝오버에 읽지 않은 배지 표시"
+        )
+    }
+    var badgeToggleBounceHelp: String {
+        pick(
+            "该应用收到新未读时触发程序坞文件夹轻跳提醒",
+            "Bounce folder icon when this app gets new unread messages",
+            "このアプリの新着未読時にフォルダをバウンス",
+            "이 앱에 새 미확인 메시지가 오면 폴더 아이콘 바운스"
+        )
+    }
+    var badgeToggleJumpHelp: String {
+        pick(
+            "将该应用纳入 ⌥M 未读直达与未读速览列表",
+            "Include this app in ⌥M unread jump & unread list",
+            "このアプリを ⌥M 未読ジャンプと未読一覧に含める",
+            "이 앱을 ⌥M 미확인 이동 및 목록에 포함"
+        )
+    }
+    var badgeOpenAppSystemBtn: String {
+        pick("系统通知", "System", "通知設定", "알림 설정")
+    }
+    var badgeRelaunchSyncBtn: String {
+        pick("重启同步", "Relaunch", "再起動同期", "재실행 동기화")
+    }
+    var badgeStatusNotRunning: String {
+        pick("未运行", "Not running", "未起動", "실행 안 됨")
+    }
+    var badgeStatusNoUnread: String {
+        pick("运行中 · 暂无未读", "Running · No unread", "稼働中 · 未読なし", "실행 중 · 미확인 없음")
+    }
+    var badgeStatusNeedsAccessibility: String {
+        pick("需先授予辅助功能权限", "Accessibility permission required", "アクセシビリティ権限が必要", "손쉬운 사용 권한 필요")
+    }
+    var badgeStatusStaleDock: String {
+        pick("早于程序坞重启，可能不同步红点", "Started before Dock restart", "Dock 再起動前に起動済み", "Dock 재시작 전에 실행됨")
+    }
+    var badgeStatusHiddenTag: String {
+        pick("已在坞巢隐藏", "Hidden in DockNest", "DockNest で非表示", "DockNest에서 숨김")
+    }
+    func badgeSourceLabel(_ source: BadgeReadSource) -> String {
+        switch source {
+        case .dockAX:
+            return pick("程序坞", "Dock", "Dock", "Dock")
+        case .menuBarTitle:
+            return pick("菜单栏", "Menu Bar", "メニューバー", "메뉴 막대")
+        case .windowTitle:
+            return pick("窗口标题", "Window", "ウィンドウ", "창 제목")
+        case .demo:
+            return pick("演示", "Demo", "デモ", "데모")
+        case .none:
+            return ""
+        }
+    }
+    func badgeStatusLiveReading(_ label: String, source: BadgeReadSource) -> String {
+        let src = badgeSourceLabel(source)
+        if src.isEmpty {
+            return pick("当前红点 \(label)", "Badge \(label)", "バッジ \(label)", "배지 \(label)")
+        }
+        return pick("红点 \(label) · 来源：\(src)", "Badge \(label) · \(src)", "バッジ \(label) · \(src)", "배지 \(label) · \(src)")
+    }
+    var toastBadgePrefsReset: String {
+        pick(
+            "已恢复全部应用默认红点设置",
+            "Restored default badge settings for all apps",
+            "すべてのアプリのバッジ設定を初期化しました",
+            "모든 앱의 배지 설정을 기본값으로 복원했습니다"
+        )
+    }
+    var toastBadgeDiagnosticsRefreshed: String {
+        pick(
+            "已刷新全部应用红点诊断",
+            "Refreshed badge diagnostics",
+            "バッジ診断を更新しました",
+            "배지 진단을 새로고침했습니다"
+        )
+    }
+    func toastAppRelaunched(_ name: String) -> String {
+        pick(
+            "已重启「\(name)」以重新同步红点",
+            "Relaunched \(name) to re-sync badges",
+            "「\(name)」を再起動してバッジを再同期しました",
+            "\(name) 앱을 재실행하여 배지를 다시 동기화했습니다"
+        )
+    }
+    func toastAppRelaunchWaiting(_ name: String) -> String {
+        pick(
+            "「\(name)」等待退出确认，请在应用中确认退出后重新打开",
+            "\(name) is waiting for quit confirmation — confirm quit then reopen",
+            "「\(name)」の終了確認待ちです。終了後に再度開いてください",
+            "\(name) 종료 확인 대기 중입니다. 앱에서 종료 확인 후 다시 열어주세요"
         )
     }
 }

@@ -207,7 +207,7 @@ private func runAllChecks() {
         assertTrue(cfController.restoreNativeDockSync(), "CFPreferences restoreNativeDockSync should succeed")
         assertTrue(cfBackend.read(key: "autohide") == .missing, "CFPreferences restore must delete originally absent autohide key")
         assertTrue(cfBackend.read(key: "autohide-delay") == .value("0.1234"), "CFPreferences restore must preserve exact 0.1234 delay")
-        print("PASS [1/14]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
+        print("PASS [1/15]: NativeDockTakeoverManager CFPreferences backend, serialization, failure preservation & precision")
     }
 
     // ---------------------------------------------------------
@@ -282,7 +282,7 @@ private func runAllChecks() {
         )
         assertTrue(FileManager.default.fileExists(atPath: missingURL.path), "missing config file should initialize on disk")
         assertTrue(store3.config.folders.count == 1, "missing config seeds suggested folder")
-        print("PASS [2/14]: Config resilient decoding, missing-only init & corrupted file protection")
+        print("PASS [2/15]: Config resilient decoding, missing-only init & corrupted file protection")
     }
 
     // ---------------------------------------------------------
@@ -330,7 +330,7 @@ private func runAllChecks() {
         )
         freshStore.completeOnboarding(initialFolders: [FolderGroupConfig.makeDefault(name: "我的通讯")])
         assertTrue(freshStore.config.folders.count == 1 && freshStore.config.folders[0].name == "我的通讯", "fresh untouched seed should cleanly become wizard folder")
-        print("PASS [3/14]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
+        print("PASS [3/15]: Onboarding preserves pre-existing folders & handles fresh seed cleanly")
     }
 
     // ---------------------------------------------------------
@@ -452,7 +452,7 @@ private func runAllChecks() {
         relaunchStore.config.hasCompletedOnboarding = false
         relaunchStore.config.preferTakeoverOnLaunch = true
         assertTrue(!relaunchStore.shouldAutoResumeTakeoverOnLaunch, "incomplete onboarding must never auto-resume takeover")
-        print("PASS [4/14]: Badge failure retention, zero false bounce, background polling, anti-overlap & auto-resume sync")
+        print("PASS [4/15]: Badge failure retention, zero false bounce, background polling, anti-overlap & auto-resume sync")
     }
 
     // ---------------------------------------------------------
@@ -514,7 +514,7 @@ private func runAllChecks() {
             assertTrue(docHeight > clipHeight, "18-app document height (\(docHeight)) should exceed viewport (\(clipHeight)) for vertical scrolling")
         }
         window.close()
-        print("PASS [5/14]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
+        print("PASS [5/15]: Smart Grid (2x2/3x2/4xN scroll) & Horizontal Capsule metrics and 18-app scrolling verified")
     }
 
     // ---------------------------------------------------------
@@ -556,7 +556,7 @@ private func runAllChecks() {
         let ids = Set(fixtureApps.map { $0.bundleIdentifier })
         assertTrue(ids.contains("com.verify.outer"), "must discover app inside subdirectory")
         assertTrue(!ids.contains("com.verify.inner"), "must NOT descend inside .app package to discover nested helper apps")
-        print("PASS [6/14]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
+        print("PASS [6/15]: AppCatalog discovers Utilities/Terminal.app and stops at .app boundaries")
     }
 
     // ---------------------------------------------------------
@@ -584,7 +584,7 @@ private func runAllChecks() {
             CustomDockController.shouldCaptureMouse(point: NSPoint(x: 600, y: 110), capsuleScreenRect: capsule, isDragging: true),
             "active drag gesture must keep capturing mouse even above capsule"
         )
-        print("PASS [7/14]: CustomDockController click-through outside visible glass capsule verified")
+        print("PASS [7/15]: CustomDockController click-through outside visible glass capsule verified")
     }
 
     // ---------------------------------------------------------
@@ -643,7 +643,7 @@ private func runAllChecks() {
 
         store.setActiveProfile(nil)
         assertEqual(store.visibleFolders.count, 2, "switching back to All restores both folders")
-        print("PASS [8/14]: Focus Profiles hide folders without leaking apps & respect per-profile mute")
+        print("PASS [8/15]: Focus Profiles hide folders without leaking apps & respect per-profile mute")
     }
 
     // ---------------------------------------------------------
@@ -692,7 +692,7 @@ private func runAllChecks() {
         // If App2 is already frontmost -> cycles cleanly to App1!
         assertEqual(store.nextUnreadAppToActivate(frontmostBundleID: "com.test.app2")?.bundleIdentifier, "com.test.app1", "when top unread app is frontmost, hotkey must cycle to next unread app")
         assertEqual(store.primaryFolderIDForHotKey(), folderA.id, "primary folder hotkey should resolve folder with unread")
-        print("PASS [9/14]: Global hotkey unread recency tracking & multi-app cycling verified")
+        print("PASS [9/15]: Global hotkey unread recency tracking & multi-app cycling verified")
     }
 
     // ---------------------------------------------------------
@@ -733,7 +733,7 @@ private func runAllChecks() {
         // Pop an app back out to main Dock
         store.moveAppOutToMainDock(bundleIdentifier: "com.apple.mail", fromFolderID: merged.id)
         assertEqual(store.config.folders[0].apps.count, 2, "pop-out removes app from folder")
-        print("PASS [10/14]: iOS-style app-to-app merge, app-to-folder drop & pop-out back to Dock verified")
+        print("PASS [10/15]: iOS-style app-to-app merge, app-to-folder drop & pop-out back to Dock verified")
     }
 
     // ---------------------------------------------------------
@@ -763,7 +763,7 @@ private func runAllChecks() {
         assertTrue(CustomDockController.isFullscreenWindowMatch(axFullScreen: nil, windowRect: notchedScreen, targetScreenCGFrame: notchedScreen), "borderless full-frame video/game spanning full display must match fallback")
         let otherScreenWindow = CGRect(x: 1512, y: 0, width: 2560, height: 1440)
         assertTrue(!CustomDockController.isFullscreenWindowMatch(axFullScreen: true, windowRect: otherScreenWindow, targetScreenCGFrame: notchedScreen), "fullscreen window on secondary display must NOT hide Dock on primary display")
-        print("PASS [11/14]: Multi-display selection & fullscreen/auto-hide state machine verified")
+        print("PASS [11/15]: Multi-display selection & fullscreen/auto-hide state machine verified")
     }
 
     // ---------------------------------------------------------
@@ -828,7 +828,7 @@ private func runAllChecks() {
         assertEqual(info.version, "0.5.1", "parsed version strips v prefix")
         assertEqual(info.dmgAssetName, "DockNest-0.5.1-universal.dmg", "must prefer universal DMG over single-arch DMG")
         assertEqual(info.expectedSHA256, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "must extract matching SHA-256 checksum")
-        print("PASS [12/14]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
+        print("PASS [12/15]: Config export/import backup & UpdateChecker SemVer/Universal/SHA-256 verified")
     }
 
     // ---------------------------------------------------------
@@ -932,7 +932,7 @@ private func runAllChecks() {
         store.resetAppearanceDefaults()
         assertTrue(store.config.dockCustomHex == nil && store.config.popoverCustomHex == nil && store.config.studioThemeMode == .followSystem, "resetAppearanceDefaults clears custom hexes and restores followSystem Studio theme")
 
-        print("PASS [13/14]: 4-layer adaptive color engine, Hue-Collision Guard, 4-way Studio theme & entry closure config verified")
+        print("PASS [13/15]: 4-layer adaptive color engine, Hue-Collision Guard, 4-way Studio theme & entry closure config verified")
     }
 
     do {
@@ -1056,7 +1056,211 @@ private func runAllChecks() {
         assertEqual(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: [("README", rect.offsetBy(dx: -2, dy: 2))]), 0, "inclusive frame tolerance")
         assertTrue(WindowPreviewService.uniqueIndex(title: "README", bounds: rect, windows: [("README", rect.offsetBy(dx: 2.1, dy: 0))]) == nil, "outside frame tolerance")
         assertTrue(WindowPreviewService.uniqueIndex(title: "", bounds: rect, windows: [("", rect)]) == nil, "unnamed window is unsafe")
-        print("PASS [14/14]: workspace, screen assignments, unread, undo, shelf, overflow and window identity")
+        print("PASS [14/15]: workspace, screen assignments, unread, undo, shelf, overflow and window identity")
+    }
+
+    // ---------------------------------------------------------
+    // 15. Unified badge & notification management: multi-source readers,
+    //     resilient per-app preferences, stale Dock restart detection & deep links
+    // ---------------------------------------------------------
+    do {
+        // 15a. Status label normalization & strict menu-bar / window-title regex guards
+        assertEqual(DockNestStore.normalizeStatusLabel(" 12 " as NSString), "12", "trimmed string badge")
+        assertTrue(DockNestStore.normalizeStatusLabel("0" as NSString) == nil, "zero string badge ignored")
+        assertEqual(DockNestStore.normalizeStatusLabel(NSNumber(value: 7)), "7", "NSNumber badge accepted")
+        assertTrue(DockNestStore.normalizeStatusLabel(NSNumber(value: 0)) == nil, "zero NSNumber ignored")
+        assertTrue(DockNestStore.normalizeStatusLabel(NSNumber(value: true)) == nil, "boolean NSNumber must not become badge")
+
+        assertEqual(DockNestStore.extractMenuBarBadgeLabel("3"), "3", "menu bar single digit")
+        assertEqual(DockNestStore.extractMenuBarBadgeLabel("99+"), "99+", "menu bar 99+")
+        assertEqual(DockNestStore.extractMenuBarBadgeLabel("•"), "•", "menu bar dot")
+        assertEqual(DockNestStore.extractMenuBarBadgeLabel("●"), "•", "menu bar solid dot")
+        for nonBadge in ["0", "73%", "2026", "236 B/s", "Spotlight", "Siri", "10:25", ""] {
+            assertTrue(DockNestStore.extractMenuBarBadgeLabel(nonBadge) == nil, "menu bar false positive rejected: \(nonBadge)")
+        }
+
+        assertEqual(DockNestStore.extractWindowTitleBadgeLabel("(3) DemoChat"), "3", "leading parenthesized count")
+        assertEqual(DockNestStore.extractWindowTitleBadgeLabel("[12] DemoChat"), "12", "leading bracket count")
+        assertEqual(DockNestStore.extractWindowTitleBadgeLabel("（99+） 聊天工具"), "99+", "leading CJK parenthesized count")
+        assertEqual(DockNestStore.extractWindowTitleBadgeLabel("(4) DemoChat - Design Team", candidateAppNames: ["DemoChat"]), "4", "leading count with room subtitle")
+        assertEqual(DockNestStore.extractWindowTitleBadgeLabel("DemoChat (5)", candidateAppNames: ["聊天工具", "DemoChat"]), "5", "trailing app-name match")
+        assertTrue(DockNestStore.extractWindowTitleBadgeLabel("DemoChat(窗口)", candidateAppNames: ["DemoChat"]) == nil, "non-numeric suffix rejected")
+        assertTrue(DockNestStore.extractWindowTitleBadgeLabel("DemoChat (2026)", candidateAppNames: ["DemoChat"]) == nil, "4-digit year rejected")
+        assertTrue(DockNestStore.extractWindowTitleBadgeLabel("DemoChat - Design Team (12)", candidateAppNames: ["DemoChat"]) == nil, "group member count in subtitle rejected")
+
+        // 15b. Notification Settings official URL builder
+        assertEqual(
+            DockNestStore.notificationSettingsURL(bundleIdentifier: nil).absoluteString,
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+            "overview notification settings URL"
+        )
+        assertEqual(
+            DockNestStore.notificationSettingsURL(bundleIdentifier: "com.example.DemoChat").absoluteString,
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.example.DemoChat",
+            "per-app notification settings URL"
+        )
+
+        // 15c. Stale Dock restart detector
+        let dockStart = Date(timeIntervalSince1970: 1_700_000_100)
+        assertTrue(DockNestStore.isLaunchedBeforeDockRestart(appLaunchDate: dockStart.addingTimeInterval(-60), dockLaunchDate: dockStart), "app launched before Dock restart flagged")
+        assertTrue(!DockNestStore.isLaunchedBeforeDockRestart(appLaunchDate: dockStart.addingTimeInterval(-0.4), dockLaunchDate: dockStart), "within 1s boot tolerance not flagged")
+        assertTrue(!DockNestStore.isLaunchedBeforeDockRestart(appLaunchDate: dockStart.addingTimeInterval(15), dockLaunchDate: dockStart), "app launched after Dock restart not flagged")
+        assertTrue(!DockNestStore.isLaunchedBeforeDockRestart(appLaunchDate: nil, dockLaunchDate: dockStart), "missing launchDate not flagged")
+
+        // 15d. Case-insensitive / path / alias matching & primary-over-fallback merge priority
+        let primary = DockBadgeSnapshot(
+            byBundleID: ["com.Example.ChatA": "4"],
+            byTitle: ["chatb-en": "2"],
+            byAppPath: ["/Applications/ChatC.app": "8"],
+            dockLaunchDate: dockStart
+        )
+        let fallback = DockBadgeSnapshot(
+            byBundleID: ["com.example.chata": "99", "com.example.chatd": "6"],
+            byTitle: [:],
+            sourceByBundleID: ["com.example.chata": .windowTitle, "com.example.chatd": .menuBarTitle]
+        )
+        let merged = primary.mergingFallback(fallback)
+        let matchA = merged.resolveMatch(bundleIdentifier: "com.example.chata", appPath: "/Applications/ChatA.app", candidateNames: ["ChatA"])
+        assertEqual(matchA?.label, "4", "primary Dock AX beats fallback and matches case-insensitively")
+        assertEqual(matchA?.source, .dockAX, "primary source preserved")
+
+        let matchB = merged.resolveMatch(bundleIdentifier: "com.example.chatb", appPath: "/Applications/ChatB.app", candidateNames: ["聊天B", "ChatB-EN"])
+        assertEqual(matchB?.label, "2", "alias title fallback matches English/Chinese alias")
+
+        let matchC = merged.resolveMatch(bundleIdentifier: "com.example.chatc", appPath: "/Applications/ChatC.app", candidateNames: ["ChatC"])
+        assertEqual(matchC?.label, "8", "standardized path fallback matches when bundle ID missing")
+
+        let matchD = merged.resolveMatch(bundleIdentifier: "com.example.chatd", appPath: "/Applications/ChatD.app", candidateNames: ["ChatD"])
+        assertEqual(matchD?.label, "6", "fallback fills missing app")
+        assertEqual(matchD?.source, .menuBarTitle, "fallback source preserved")
+
+        // 15e. Resilient per-app preference decoding (corrupted single key doesn't discard valid keys or folders)
+        let cfgURL = tempRoot.appendingPathComponent("badge_prefs_config.json")
+        let resilientJSON = """
+        {
+          "hasCompletedOnboarding": true,
+          "folders": [
+            {
+              "id": "f-comm",
+              "name": "Comm",
+              "apps": [
+                { "bundleIdentifier": "com.example.Alpha", "name": "Alpha", "appPath": "/Applications/Alpha.app" },
+                { "bundleIdentifier": "com.example.Beta", "name": "Beta", "appPath": "/Applications/Beta.app" },
+                { "bundleIdentifier": "com.example.Gamma", "name": "Gamma", "appPath": "/Applications/Gamma.app" }
+              ]
+            }
+          ],
+          "appBadgePreferences": {
+            "com.example.Alpha": { "showBadge": false, "bounceOnNewBadge": true, "includeInUnreadJump": true },
+            "com.example.Broken": "not-an-object"
+          }
+        }
+        """
+        try! resilientJSON.data(using: .utf8)!.write(to: cfgURL)
+        guard case .loaded(let decodedCfg, _) = ConfigStorage.load(from: cfgURL) else {
+            assertTrue(false, "config with partial invalid appBadgePreferences must still load")
+            return
+        }
+        assertEqual(decodedCfg.folders.count, 1, "folders preserved despite broken pref entry")
+        assertEqual(decodedCfg.appBadgePreferences["com.example.alpha"]?.showBadge, false, "valid pref normalized to lowercase and preserved")
+        assertTrue(decodedCfg.appBadgePreferences["com.example.broken"] == nil, "malformed pref entry safely skipped")
+
+        // 15f. Store end-to-end policy enforcement (showBadge / bounceOnNewBadge / includeInUnreadJump / diagnostics / persistence)
+        let runningApps: [RunningAppInfo] = [
+            RunningAppInfo(bundleIdentifier: "com.example.Alpha", bundleURL: URL(fileURLWithPath: "/Applications/Alpha.app"), localizedName: "Alpha", launchDate: dockStart.addingTimeInterval(10), processIdentifier: 1001),
+            RunningAppInfo(bundleIdentifier: "com.example.Beta", bundleURL: URL(fileURLWithPath: "/Applications/Beta.app"), localizedName: "Beta", launchDate: dockStart.addingTimeInterval(10), processIdentifier: 1002),
+            RunningAppInfo(bundleIdentifier: "com.example.Gamma", bundleURL: URL(fileURLWithPath: "/Applications/Gamma.app"), localizedName: "Gamma", launchDate: dockStart.addingTimeInterval(-120), processIdentifier: 1003)
+        ]
+        let store = DockNestStore(
+            configFileURL: cfgURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            fallbackBadgeReader: { _ in .empty },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { runningApps },
+            nativeAutohideReader: { false }
+        )
+
+        // Baseline: Alpha has showBadge=false; Beta & Gamma default true; Gamma launched before Dock restart
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(
+                byBundleID: ["com.example.alpha": "5"],
+                byTitle: [:],
+                sourceByBundleID: ["com.example.alpha": .dockAX],
+                dockLaunchDate: dockStart
+            )),
+            nativePinnedPaths: [],
+            runningApps: runningApps
+        )
+        assertTrue(store.dockBadgeSummary(for: "f-comm") == nil, "hidden app badge must not appear in folder summary")
+        assertEqual(store.totalVisibleUnreadCount, 0, "hidden app badge excluded from totalVisibleUnreadCount")
+        assertTrue(store.orderedUnreadApps().isEmpty, "hidden app excluded from orderedUnreadApps")
+        assertTrue(store.bouncingFolderID == nil, "hidden app must not trigger bounce")
+        let alphaDiag = store.appBadgeDiagnostics.first(where: { $0.id == "com.example.alpha" })
+        assertEqual(alphaDiag?.rawBadgeLabel, "5", "diagnostics still report raw badge reading even when hidden")
+        assertEqual(alphaDiag?.badgeSource, .dockAX, "diagnostics report source")
+        let gammaDiag = store.appBadgeDiagnostics.first(where: { $0.id == "com.example.gamma" })
+        assertEqual(gammaDiag?.needsRelaunchSync, true, "running app with no badge launched before Dock restart needs relaunch sync")
+
+        // Turn off bounceOnNewBadge for Beta (keeping showBadge=true, includeInUnreadJump=true)
+        store.setAppBadgePreference(AppBadgePreference(showBadge: true, bounceOnNewBadge: false, includeInUnreadJump: true), for: "com.example.Beta")
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(
+                byBundleID: ["com.example.alpha": "5", "com.example.beta": "3"],
+                byTitle: [:],
+                sourceByBundleID: ["com.example.alpha": .dockAX, "com.example.beta": .windowTitle],
+                dockLaunchDate: dockStart
+            )),
+            nativePinnedPaths: [],
+            runningApps: runningApps
+        )
+        assertEqual(store.dockBadgeSummary(for: "f-comm"), "3", "Beta badge visible when showBadge=true")
+        assertTrue(store.bouncingFolderID == nil, "Beta unread increase must NOT trigger bounce when bounceOnNewBadge=false")
+        assertEqual(store.orderedUnreadApps().map(\.id), ["com.example.Beta"], "Beta still included in unread jump")
+
+        // Exclude Beta from unread jump while keeping badge visible
+        store.setAppBadgePreference(AppBadgePreference(showBadge: true, bounceOnNewBadge: false, includeInUnreadJump: false), for: "com.example.Beta")
+        assertEqual(store.dockBadgeSummary(for: "f-comm"), "3", "Beta badge stays visible when includeInUnreadJump=false")
+        assertTrue(store.orderedUnreadApps().isEmpty, "Beta excluded from ⌥M unread jump when includeInUnreadJump=false")
+        assertEqual(store.orderedUnreadApps(includeMuted: true).map(\.id), ["com.example.Beta"], "includeMuted still lists Beta")
+
+        // Gamma gets a live badge -> triggers bounce (bounceOnNewBadge=true) AND clears needsRelaunchSync
+        store.applyPollResult(
+            trusted: true,
+            badgeResult: .success(DockBadgeSnapshot(
+                byBundleID: ["com.example.alpha": "5", "com.example.beta": "3", "com.example.gamma": "2"],
+                byTitle: [:],
+                sourceByBundleID: ["com.example.gamma": .menuBarTitle],
+                dockLaunchDate: dockStart
+            )),
+            nativePinnedPaths: [],
+            runningApps: runningApps
+        )
+        assertEqual(store.bouncingFolderID, "f-comm", "Gamma unread increase must trigger bounce")
+        assertEqual(store.dockBadgeSummary(for: "f-comm"), "5", "folder summary aggregates Beta(3) + Gamma(2), excluding hidden Alpha(5)")
+        assertEqual(store.appBadgeDiagnostics.first(where: { $0.id == "com.example.gamma" })?.needsRelaunchSync, false, "live badge clears needsRelaunchSync")
+
+        // Persistence round-trip + reset defaults
+        let reloaded = DockNestStore(
+            configFileURL: cfgURL,
+            autoStartPolling: false,
+            trustChecker: { true },
+            badgeReader: { .success(.empty) },
+            fallbackBadgeReader: { _ in .empty },
+            pinnedPathsReader: { [] },
+            runningAppsProvider: { [] },
+            nativeAutohideReader: { false }
+        )
+        assertEqual(reloaded.appBadgePreference(for: "com.example.ALPHA").showBadge, false, "persisted showBadge survives reload case-insensitively")
+        assertEqual(reloaded.appBadgePreference(for: "com.example.beta").includeInUnreadJump, false, "persisted includeInUnreadJump survives reload")
+        reloaded.resetAppBadgePreferences()
+        assertTrue(!reloaded.hasCustomAppBadgePreferences, "reset clears all custom app badge preferences")
+        assertEqual(reloaded.appBadgePreference(for: "com.example.alpha"), .default, "reset restores default preference")
+
+        print("PASS [15/15]: unified badge center, multi-source fallback, per-app policies, stale Dock sync & deep links")
     }
 
     print("ALL REGRESSION CHECKS PASSED!")
