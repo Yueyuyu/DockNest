@@ -65,7 +65,7 @@ Customize folder covers (`2×2` live thumbnails or minimal SF Symbols), switch p
 
 ## Highlights
 
-> **Unreleased.** Tap `⌥M` to cycle through unread apps or hold it for the list. Open Search, Shelf and Layouts with `⌥⇧Space`. Save a scene, assign it to a second display or undo layout changes. Window actions require a unique match. [Usage and verification notes in Chinese](docs/workspace.md)
+> **New in v0.6.0:** Tap `⌥M` to cycle through unread apps or hold it for the list. Open Search, Shelf and Layouts with `⌥⇧Space`. Save a scene, assign it to a second display or undo layout changes. Window actions require a unique match. [Usage and verification notes in Chinese](docs/workspace.md)
 >
 > Cover color shows the selected name and a checkmark. The thumbnail cover shows the first four apps. Click the preview below to open the actual popover. DockNest looks up moved apps by bundle ID. If the lookup fails, right-click the app in Studio and choose **Locate app…**. Only successful launches or activations appear in Recents.
 
