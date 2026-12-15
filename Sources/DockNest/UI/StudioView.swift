@@ -1922,97 +1922,109 @@ struct StudioView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 10)], spacing: 10) {
                     ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
-                        let hovered = state.hoveredAppID == app.bundleIdentifier
-                        VStack(spacing: 4) {
-                            ZStack(alignment: .topTrailing) {
-                                Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .frame(width: 40, height: 40)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
-                                    .scaleEffect(hovered ? 1.06 : 1.0)
-                                    .animation(.spring(response: 0.2, dampingFraction: 0.72), value: hovered)
-
-                                if hovered {
-                                    Button {
-                                        store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folder.id)
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 15))
-                                            .foregroundColor(detailInk)
-                                            .background(Circle().fill(Color.white).padding(2))
-                                    }
-                                    .buttonStyle(.liquidPlain)
-                                    .offset(x: 6, y: -6)
-                                } else if let badge = app.displayBadgeText {
-                                    Text(badge)
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, badge.count > 1 ? 5 : 0)
-                                        .frame(minWidth: 18, minHeight: 18)
-                                        .background(Capsule().fill(DockRGBColor.defaultBadgeRed.swiftUIColor))
-                                        .offset(x: 6, y: -5)
-                                }
-                            }
-
-                            HStack(spacing: 4) {
-                                if app.isRunning {
-                                    Circle().fill(Color.green).frame(width: 6, height: 6)
-                                        .help(t.runningLabel).accessibilityLabel(t.runningLabel)
-                                }
-                                Text(app.name)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                            }
-
-                            if folder.coverStyle == .grid2x2 {
-                                Text(index < 4 ? t.coverSlot(index + 1) : t.gridSlot)
-                                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
-                                    .foregroundColor(detailInk).lineLimit(1)
-                            }
-                        }
-                        .frame(minHeight: 76)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(hovered ? Color.white.opacity(0.28) : Color.primary.opacity(0.035))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .strokeBorder(hovered ? Color.white.opacity(0.55) : Color.clear, lineWidth: 1)
-                                )
-                        )
-                        .help(app.isRunning ? app.name + " · " + t.runningLabel : app.name)
-                        .onHover { isIn in
-                            state.hoveredAppID = isIn ? app.bundleIdentifier : nil
-                        }
-                        .contextMenu {
-                            Button(t.locateApp) { store.locateApp(app) }
-                        }
-                        .onDrag {
-                            state.draggingBundleID = app.bundleIdentifier
-                            return NSItemProvider(object: app.bundleIdentifier as NSString)
-                        }
-                        .onDrop(
-                            of: [UTType.plainText],
-                            delegate: StudioAppDropDelegate(
-                                targetBundleID: app.bundleIdentifier,
-                                state: state,
-                                onReorder: { src, dst in
-                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                        store.reorderApp(sourceBundleID: src, targetBundleID: dst, inFolderID: folder.id)
-                                    }
-                                }
-                            )
-                        )
+                        glassAppShelfTile(app: app, index: index, folder: folder, t: t)
                     }
                 }
             }
         }
         .padding(13)
         .background(glassCardBackground)
+    }
+
+    private func glassAppShelfTile(app: TrackedApp, index: Int, folder: FolderGroupConfig, t: L10n) -> some View {
+        let hovered = state.hoveredAppID == app.bundleIdentifier
+        let tileFill: Color = hovered ? Color.white.opacity(0.28) : Color.primary.opacity(0.035)
+        let tileStroke: Color = hovered ? Color.white.opacity(0.55) : Color.clear
+        let helpText: String = app.isRunning ? "\(app.name) · \(t.runningLabel)" : app.name
+
+        return VStack(spacing: 4) {
+            glassAppShelfTileIcon(app: app, folderID: folder.id, hovered: hovered)
+
+            HStack(spacing: 4) {
+                if app.isRunning {
+                    Circle().fill(Color.green).frame(width: 6, height: 6)
+                        .help(t.runningLabel).accessibilityLabel(t.runningLabel)
+                }
+                Text(app.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+
+            if folder.coverStyle == .grid2x2 {
+                Text(index < 4 ? t.coverSlot(index + 1) : t.gridSlot)
+                    .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                    .foregroundColor(detailInk).lineLimit(1)
+            }
+        }
+        .frame(minHeight: 76)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(tileFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(tileStroke, lineWidth: 1)
+                )
+        )
+        .help(helpText)
+        .onHover { isIn in
+            state.hoveredAppID = isIn ? app.bundleIdentifier : nil
+        }
+        .contextMenu {
+            Button(t.locateApp) { store.locateApp(app) }
+        }
+        .onDrag {
+            state.draggingBundleID = app.bundleIdentifier
+            return NSItemProvider(object: app.bundleIdentifier as NSString)
+        }
+        .onDrop(
+            of: [UTType.plainText],
+            delegate: StudioAppDropDelegate(
+                targetBundleID: app.bundleIdentifier,
+                state: state,
+                onReorder: { src, dst in
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                        store.reorderApp(sourceBundleID: src, targetBundleID: dst, inFolderID: folder.id)
+                    }
+                }
+            )
+        )
+    }
+
+    private func glassAppShelfTileIcon(app: TrackedApp, folderID: String, hovered: Bool) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(nsImage: AppCatalog.icon(forAppPath: app.appPath))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+                .scaleEffect(hovered ? 1.06 : 1.0)
+                .animation(.spring(response: 0.2, dampingFraction: 0.72), value: hovered)
+
+            if hovered {
+                Button {
+                    store.removeApp(bundleIdentifier: app.bundleIdentifier, fromFolderID: folderID)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundColor(detailInk)
+                        .background(Circle().fill(Color.white).padding(2))
+                }
+                .buttonStyle(.liquidPlain)
+                .offset(x: 6, y: -6)
+            } else if let badge = app.displayBadgeText {
+                Text(badge)
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, badge.count > 1 ? 5 : 0)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(Capsule().fill(DockRGBColor.defaultBadgeRed.swiftUIColor))
+                    .offset(x: 6, y: -5)
+            }
+        }
     }
 
     // MARK: - Live Inline Popover Style Preview Stage

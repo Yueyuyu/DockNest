@@ -248,7 +248,16 @@ struct LiquidTogglePill: View {
 
     var body: some View {
         let isDark = colorScheme == .dark
-        Button {
+        let trackFill: Color = isOn ? Color.accentColor : Color.primary.opacity(isDark ? 0.22 : 0.16)
+        let titleColor: Color = isOn ? .primary : .primary.opacity(0.78)
+        let pillFill: Color = isOn
+            ? (isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.84))
+            : Color.primary.opacity(0.06)
+        let pillStroke: Color = isOn
+            ? (isDark ? Color.white.opacity(0.26) : Color.white.opacity(0.95))
+            : Color.white.opacity(isDark ? 0.12 : 0.32)
+
+        return Button {
             withAnimation(.spring(response: 0.22, dampingFraction: 0.78)) {
                 onToggle(!isOn)
             }
@@ -256,7 +265,7 @@ struct LiquidTogglePill: View {
             HStack(spacing: 7) {
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule()
-                        .fill(isOn ? Color.accentColor : Color.primary.opacity(isDark ? 0.22 : 0.16))
+                        .fill(trackFill)
                         .frame(width: 26, height: 15)
                     Circle()
                         .fill(Color.white)
@@ -267,7 +276,7 @@ struct LiquidTogglePill: View {
 
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(isOn ? .primary : .primary.opacity(0.78))
+                    .foregroundColor(titleColor)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -275,15 +284,8 @@ struct LiquidTogglePill: View {
             .padding(.vertical, 5.5)
             .background(
                 Capsule()
-                    .fill(isOn ? (isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.84)) : Color.primary.opacity(0.06))
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isOn
-                                ? (isDark ? Color.white.opacity(0.26) : Color.white.opacity(0.95))
-                                : Color.white.opacity(isDark ? 0.12 : 0.32),
-                            lineWidth: 1
-                        )
-                    )
+                    .fill(pillFill)
+                    .overlay(Capsule().strokeBorder(pillStroke, lineWidth: 1))
             )
         }
         .buttonStyle(.liquidPlain)
